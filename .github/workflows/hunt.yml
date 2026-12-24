@@ -71,6 +71,7 @@ jobs:
           DISCORD_WEBHOOK_URL_NITRO: ${{ secrets.DISCORD_WEBHOOK_URL_NITRO }}
           DISCORD_WEBHOOK_URL_CANVA: ${{ secrets.DISCORD_WEBHOOK_URL_CANVA }}
           DISCORD_WEBHOOK_URL_PERPLEXITY: ${{ secrets.DISCORD_WEBHOOK_URL_PERPLEXITY }}
+          DISCORD_WEBHOOK_URL_DEAL: ${{ secrets.DISCORD_WEBHOOK_URL_DEAL }}
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           CRH_CONSOLE: "0"
@@ -85,6 +86,7 @@ jobs:
           DISCORD_WEBHOOK_URL_NITRO: ${{ secrets.DISCORD_WEBHOOK_URL_NITRO }}
           DISCORD_WEBHOOK_URL_CANVA: ${{ secrets.DISCORD_WEBHOOK_URL_CANVA }}
           DISCORD_WEBHOOK_URL_PERPLEXITY: ${{ secrets.DISCORD_WEBHOOK_URL_PERPLEXITY }}
+          DISCORD_WEBHOOK_URL_DEAL: ${{ secrets.DISCORD_WEBHOOK_URL_DEAL }}
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           CRH_TARGETS: claude,nitro,canva,perplexity,chatgpt,grok,gemini,deal
