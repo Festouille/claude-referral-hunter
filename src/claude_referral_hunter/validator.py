@@ -17,6 +17,7 @@ import logging
 import os
 import random
 import threading
+import time
 from typing import Optional
 
 import requests
@@ -37,6 +38,10 @@ except ImportError:  # pragma: no cover - optional dependency
 _proxies: list[str] = []
 _proxies_loaded = False
 _lock = threading.Lock()
+
+# code → (result, timestamp); several notifiers may check the same link
+_cache: dict[str, tuple[Validity, float]] = {}
+CACHE_TTL = 600
 
 
 def load_proxies(proxy: str = "", proxies_file: str = "") -> list[str]:
@@ -75,7 +80,23 @@ def _pick_proxy() -> Optional[dict]:
 
 
 def check(code: str, *, attempts: int = 2) -> Validity:
-    """Is ``claude.ai/referral/<code>`` still claimable? None = unknown."""
+    """Is ``claude.ai/referral/<code>`` still claimable? None = unknown.
+
+    Results are cached for 10 minutes so Telegram, the browser opener and the
+    desktop alerter don't each hit the endpoint for the same link.
+    """
+    now = time.time()
+    with _lock:
+        hit = _cache.get(code)
+        if hit and now - hit[1] < CACHE_TTL:
+            return hit[0]
+    result = _check_remote(code, attempts=attempts)
+    with _lock:
+        _cache[code] = (result, now)
+    return result
+
+
+def _check_remote(code: str, *, attempts: int = 2) -> Validity:
     url = API_URL.format(code=code)
     for _ in range(max(1, attempts)):
         proxies = _pick_proxy()

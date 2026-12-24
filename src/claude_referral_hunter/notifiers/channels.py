@@ -285,17 +285,69 @@ class BrowserOpener:
 
 
 class DesktopNotifier:
-    """Native desktop alert: a notification popup plus an alarm sound.
+    """Native desktop alert: a notification popup plus a sound whose urgency
+    matches the link's priority.
 
-    Zero dependencies. Windows: PowerShell toast + winsound beeps.
-    macOS: osascript + afplay. Linux: notify-send + paplay/canberra-gtk-play.
-    Anything missing is skipped silently — the console log always remains.
+    With ``validate=True`` each link is checked first: ✅ claimable → popup +
+    alarm, ❓ unverifiable → popup + one soft tone, ❌ already claimed → nothing
+    at all. ``volume`` (0.0–1.0) scales the synthesized tone — winsound.Beep
+    can't control loudness, so the WAV is generated at the wanted amplitude.
+
+    Zero dependencies. Windows: PowerShell toast + winsound. macOS: osascript
+    + afplay. Linux: notify-send + paplay. Failures are skipped silently.
     """
 
     name = "desktop"
 
-    def __init__(self, sound: bool = True) -> None:
-        self.sound = sound
+    def __init__(self, sound: bool = True, validate: bool = False, volume: float = 0.5) -> None:
+        self.sound, self.validate = sound, validate
+        self.volume = min(1.0, max(0.0, volume))
+
+    @staticmethod
+    def _tone(freq: float, ms: int, volume: float) -> bytes:
+        """In-memory WAV of a sine tone with a fade-out (no click)."""
+        import io
+        import math
+        import struct
+        import wave
+
+        rate = 44100
+        n = int(rate * ms / 1000)
+        fade = max(1, n // 5)
+        frames = bytearray()
+        for i in range(n):
+            amp = volume * (1.0 - i / fade if i > n - fade else 1.0)
+            frames += struct.pack("<h", int(32767 * amp * math.sin(2 * math.pi * freq * i / rate)))
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(frames))
+        return buf.getvalue()
+
+    def _play(self, urgent: bool) -> None:
+        """urgent=True: three rising tones. False: one soft tone."""
+        try:
+            if sys.platform == "win32":
+                import winsound
+
+                pattern = [(1175, 150), (1568, 150), (1976, 300)] if urgent else [(880, 250)]
+                for freq, ms in pattern:
+                    winsound.PlaySound(self._tone(freq, ms, self.volume),
+                                       winsound.SND_MEMORY)
+            elif sys.platform == "darwin":
+                subprocess.run(["afplay", "/System/Library/Sounds/Glass.aiff"],
+                               capture_output=True, timeout=5)
+            else:
+                for player in ("paplay", "canberra-gtk-play"):
+                    if shutil.which(player):
+                        subprocess.run([player, "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"]
+                                       if player == "paplay" else [player, "-i", "complete"],
+                                       capture_output=True, timeout=5)
+                        break
+        except Exception as exc:
+            logger.debug("desktop sound failed: %s", exc)
 
     # ── platform bits ────────────────────────────────────────────────────
     @staticmethod
@@ -319,27 +371,6 @@ class DesktopNotifier:
         subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                        capture_output=True, timeout=15)
 
-    def _beep(self) -> None:
-        try:
-            if sys.platform == "win32":
-                import winsound
-
-                for _ in range(3):
-                    winsound.Beep(1175, 180)
-                    winsound.Beep(1568, 320)
-            elif sys.platform == "darwin":
-                subprocess.run(["afplay", "/System/Library/Sounds/Glass.aiff"],
-                               capture_output=True, timeout=5)
-            else:
-                for player in ("paplay", "canberra-gtk-play"):
-                    if shutil.which(player):
-                        subprocess.run([player, "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"]
-                                       if player == "paplay" else [player, "-i", "complete"],
-                                       capture_output=True, timeout=5)
-                        break
-        except Exception as exc:
-            logger.debug("desktop sound failed: %s", exc)
-
     def _popup(self, title: str, message: str) -> None:
         try:
             if sys.platform == "win32":
@@ -354,9 +385,18 @@ class DesktopNotifier:
             logger.debug("desktop popup failed: %s", exc)
 
     def send(self, findings: Sequence[Finding]) -> None:
-        first = findings[0]
-        title = f"🎁 Claude referral ({len(findings)} fresh)"
-        message = f"{first.url}\nvia {first.source}"
-        threading.Thread(target=self._popup, args=(title, message), daemon=True).start()
-        if self.sound:
-            self._beep()
+        from ..validator import check
+
+        for f in list(findings)[:3]:
+            valid = check(f.code) if self.validate else None
+            if valid is False:
+                logger.info("desktop: %s already claimed — staying quiet", f.code)
+                continue
+            urgent = valid is True
+            title = "⚡ VALID Claude pass!" if urgent else f"🎁 Claude referral ({len(findings)} fresh)"
+            message = f"{f.url}\nvia {f.source}"
+            threading.Thread(target=self._popup, args=(title, message), daemon=True).start()
+            if self.sound:
+                self._play(urgent)
+            if not self.validate:
+                break  # without validation one alert per batch is enough

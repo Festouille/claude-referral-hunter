@@ -55,21 +55,32 @@ class _Resp:
 
 
 def test_validator_parses_common_shapes():
+    validator._cache.clear()
     with mock.patch.object(validator, "cffi_requests") as cffi:
         cffi.get.return_value = _Resp(200, {"is_valid": True})
-        assert validator.check("X") is True
+        assert validator.check("A") is True
         cffi.get.return_value = _Resp(200, {"status": "claimed"})
-        assert validator.check("X") is False
+        assert validator.check("B") is False
         cffi.get.return_value = _Resp(200, {"something": "else"})
-        assert validator.check("X") is None
+        assert validator.check("C") is None
         cffi.get.return_value = _Resp(404)
-        assert validator.check("X") is False
+        assert validator.check("D") is False
+
+
+def test_validator_caches_results():
+    validator._cache.clear()
+    with mock.patch.object(validator, "cffi_requests") as cffi:
+        cffi.get.return_value = _Resp(200, {"is_valid": True})
+        assert validator.check("E") is True
+        assert validator.check("E") is True
+        assert cffi.get.call_count == 1  # second call served from cache
 
 
 def test_validator_survives_network_errors():
+    validator._cache.clear()
     with mock.patch.object(validator, "cffi_requests") as cffi:
         cffi.get.side_effect = RuntimeError("boom")
-        assert validator.check("X") is None
+        assert validator.check("F") is None
 
 
 def test_load_proxies(tmp_path):

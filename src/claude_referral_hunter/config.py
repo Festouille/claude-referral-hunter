@@ -140,7 +140,9 @@ def build_notifiers(s: Settings) -> list:
     if env("WEBHOOK_URL"):
         out.append(WebhookNotifier(env("WEBHOOK_URL"), env("WEBHOOK_SECRET"), tz))
     if env_bool("CRH_DESKTOP", False):
-        out.append(DesktopNotifier(sound=env_bool("CRH_DESKTOP_SOUND", True)))
+        out.append(DesktopNotifier(sound=env_bool("CRH_DESKTOP_SOUND", True),
+                                   validate=env_bool("CRH_VALIDATE", False),
+                                   volume=env_float("CRH_DESKTOP_VOLUME", 0.5)))
     if env_bool("CRH_AUTO_OPEN", False):
         out.append(BrowserOpener(validate=env_bool("CRH_VALIDATE", False),
                                  max_per_batch=int(env_float("CRH_AUTO_OPEN_MAX", 3))))
