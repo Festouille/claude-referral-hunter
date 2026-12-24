@@ -172,15 +172,24 @@ def reddit_fast(subs: Iterable[str] = ("ClaudeCode", "ClaudeAI", "Anthropic", "c
     """old.reddit.com Atom feeds: new posts, new comments and a site-wide search.
 
     Much faster than ``reddit_rss`` (comments included, short interval) and
-    old.reddit.com tolerates polling better than www. Still anonymous, so back
-    off (raise the interval) if you see HTTP 429 in the logs.
+    old.reddit.com tolerates polling better than www. Requests are signed with
+    your personal RSS feed token (REDDIT_FEED_TOKEN + REDDIT_USERNAME, from
+    reddit.com/prefs/feeds) when set — Reddit accepts those where it 403/429s
+    anonymous polling, and no "script app" is needed.
     """
+    import os
+
     feeds: list[str] = []
     for sub in subs:
         feeds.append(f"https://old.reddit.com/r/{sub}/new/.rss?limit=50")
         feeds.append(f"https://old.reddit.com/r/{sub}/comments/.rss?limit=50")
     feeds.append("https://old.reddit.com/search.rss?q=claude.ai%2Freferral&sort=new&limit=50")
     feeds.append("https://old.reddit.com/search.rss?q=%22guest+pass%22+claude&sort=new&limit=50")
+
+    feed_token = os.getenv("REDDIT_FEED_TOKEN", "").strip()
+    feed_user = os.getenv("REDDIT_USERNAME", "").strip()
+    if feed_token and feed_user:
+        feeds = [f"{u}{'&' if '?' in u else '?'}feed={feed_token}&user={feed_user}" for u in feeds]
 
     ns = {"a": "http://www.w3.org/2005/Atom"}
     # old.reddit.com 403s anything that doesn't look exactly like a browser
