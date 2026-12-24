@@ -38,6 +38,7 @@ class Hunter:
         tick: float = 5,
         filter_claimed: bool = True,
         heartbeat_hours: float = 0,
+        fresh_overrides: Optional[dict] = None,
         on_findings: Optional[Callable[[list[Finding]], None]] = None,
     ) -> None:
         if not sources:
@@ -52,6 +53,7 @@ class Hunter:
         self.tick = tick
         self.filter_claimed = filter_claimed
         self.heartbeat_hours = heartbeat_hours
+        self.fresh_overrides = dict(fresh_overrides or {})
         self.on_findings = on_findings
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="crh-fetch")
         self._inflight: dict[str, Future] = {}
@@ -108,7 +110,9 @@ class Hunter:
                     logger.info("skipped %s — context says already claimed", f.code)
                     self.store.mark(f, NOTIFIED if notify else SEEN)  # never re-notify
                     continue
-                if require_fresh and not f.is_fresh(self.fresh_max_age, self.allow_undated):
+                max_age = self.fresh_overrides.get(getattr(f, "target", "") or "claude",
+                                                   self.fresh_max_age)
+                if require_fresh and not f.is_fresh(max_age, self.allow_undated):
                     if not self.store.known(f):  # count/log each stale code once
                         stale += 1
                         self.store.mark(f, STALE)

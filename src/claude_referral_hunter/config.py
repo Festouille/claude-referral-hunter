@@ -27,7 +27,7 @@ from .sources.public import PUBLIC_SOURCES
 from .store import SeenStore
 
 DEFAULT_PUBLIC = ("hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,"
-                  "reddit_fast,directories")
+                  "reddit_fast,directories,deals")
 
 
 def env(name: str, default: str = "") -> str:
@@ -85,7 +85,7 @@ def _interval(name: str, default: float) -> float:
 def build_sources(s: Settings) -> list[Source]:
     from . import models
 
-    models.set_targets(env_list("CRH_TARGETS", "claude,nitro,canva,perplexity"))
+    models.set_targets(env_list("CRH_TARGETS", "claude,nitro,canva,perplexity,deal"))
     sources: list[Source] = []
     reddit_oauth = bool(env("REDDIT_CLIENT_ID") and env("REDDIT_CLIENT_SECRET"))
     for name in s.public_sources:
@@ -170,6 +170,13 @@ def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] =
     if env_bool("CRH_VALIDATE", False):
         from . import validator
         validator.configure(env("CRH_PROXY"), env("CRH_PROXIES_FILE", s.path("proxies.txt")))
+    from . import models
+
+    fresh_overrides = {}
+    for target in models.enabled_targets():
+        val = env_float(f"CRH_FRESH_SEC_{target.upper()}", 0)
+        if val:
+            fresh_overrides[target] = val
     return Hunter(
         build_sources(s),
         build_notifiers(s) + list(extra_notifiers or []),
@@ -181,4 +188,5 @@ def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] =
         tick=s.tick,
         filter_claimed=env_bool("CRH_FILTER_CLAIMED", True),
         heartbeat_hours=env_float("CRH_HEARTBEAT_HOURS", 0),
+        fresh_overrides=fresh_overrides,
     )

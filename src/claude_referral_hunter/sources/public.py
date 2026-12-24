@@ -273,8 +273,58 @@ def directories() -> list[Finding]:
     return out
 
 
+DEAL_KEYWORDS = (
+    "price error", "pricing error", "price glitch", "glitch deal", "misprice",
+    "erreur de prix", "erreur prix", "bon plan", "promo", "gratuit",
+    "0.10", "10cts", "giveaway", "offert", "for free", "free week",
+)
+
+
+def deals(subs: Iterable[str] = ("GoogleFi", "GoogleOne", "google"),
+          queries: Iterable[str] = ("price error", "pricing error", "glitch deal",
+                                    "erreur de prix", "bon plan google", "google fi promo")) -> list[Finding]:
+    """Glitch deals & promos: dedicated subs (where the Google Fi 10cts deal
+    broke first) plus site-wide keyword searches. The finding's URL is the
+    post itself — for a deal, the post IS the thing to open."""
+    feeds = [f"https://old.reddit.com/r/{s}/new/.rss?limit=50" for s in subs]
+    feeds += [f"https://old.reddit.com/search.rss?q={quote(q)}&sort=new&limit=50" for q in queries]
+
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    browser_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
+    import time as _time
+
+    out: list[Finding] = []
+    for i, feed in enumerate(feeds):
+        if i:
+            _time.sleep(1.2)
+        resp = http.get(feed, headers=browser_ua)
+        if not resp:
+            continue
+        try:
+            root = ET.fromstring(resp.content)
+        except ET.ParseError:
+            continue
+        for entry in root.findall("a:entry", ns):
+            title = entry.findtext("a:title", default="", namespaces=ns) or ""
+            content = entry.findtext("a:content", default="", namespaces=ns) or ""
+            blob = f"{title}\n{content}".lower()
+            if not any(k in blob for k in DEAL_KEYWORDS):
+                continue
+            link_el = entry.find("a:link", ns)
+            permalink = link_el.get("href", "") if link_el is not None else ""
+            if not permalink:
+                continue
+            out.append(Finding(permalink, "deals", title[:200],
+                               posted_ts=parse_ts(entry.findtext("a:published", default="", namespaces=ns)
+                                                  or entry.findtext("a:updated", default="", namespaces=ns)),
+                               target="deal"))
+    return out
+
+
 # name → (fetcher, default interval seconds)
 PUBLIC_SOURCES = {
+    "deals": (deals, 120),
     "hackernews": (hackernews, 30),
     "reddit_rss": (reddit_rss, 120),
     "reddit_fast": (reddit_fast, 30),

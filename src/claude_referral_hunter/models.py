@@ -28,6 +28,9 @@ TARGETS: dict[str, tuple[re.Pattern, str]] = {
     "perplexity": (re.compile(
         r"perplexity\.ai/(?:pro\?referral_code=|invite/|r/)([A-Za-z0-9_\-]+)", re.IGNORECASE),
         "Perplexity Pro"),
+    # pseudo-target: glitch deals / promos have no magic URL — the deals source
+    # creates findings pointing at the post itself. Regex never matches.
+    "deal": (re.compile(r"(?!)"), "Bon plan / deal"),
 }
 _URL_RE = {
     name: re.compile(r"https?://(?:www\.)?" + pattern.pattern, re.IGNORECASE)

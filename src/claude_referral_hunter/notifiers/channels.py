@@ -78,15 +78,25 @@ class TelegramBotNotifier:
             return None
 
     def _send_verified(self, f: Finding) -> None:
+        from ..models import TARGETS
         from ..validator import check_link
 
+        label = TARGETS.get(getattr(f, "target", "") or "claude", (None, "Claude referral"))[1]
         age = f.age_sec()
         age_txt = "just now" if age is None or age < 120 else f"{int(age // 60)} min ago"
-        head = (f"⚡ <b>Claude referral detected!</b>\n\n🔗 {f.url}\n"
+        head = (f"⚡ <b>{label} detected!</b>\n\n🔗 {f.url}\n"
                 f"📣 {f.source}{' · ' + f.author if f.author else ''} — <i>{age_txt}</i>\n")
+        if f.context:
+            ctx = f.context if len(f.context) <= 200 else f.context[:197] + "..."
+            head += f"<i>{ctx}</i>\n"
         if f.permalink:
             head += f"↪ {f.permalink}\n"
+        verifiable = (getattr(f, "target", "") or "claude") == "claude"
         for chat in self.chat_ids:
+            if not verifiable:  # deals, nitro… nothing to check: send as-is
+                self._api("sendMessage", {"chat_id": chat, "text": head.rstrip(),
+                                          "parse_mode": "HTML", "disable_web_page_preview": False})
+                continue
             result = self._api("sendMessage", {"chat_id": chat, "text": head + "\nStatus: ⏳ verifying…",
                                                "parse_mode": "HTML", "disable_web_page_preview": False})
             valid = check_link(f)

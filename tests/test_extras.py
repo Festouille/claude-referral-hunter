@@ -161,6 +161,42 @@ def test_discord_routing_per_channel():
         assert posts == []  # nothing for the claude channel in a nitro batch
 
 
+# ── glitch deals ───────────────────────────────────────────────────────
+
+def test_deals_source_parses_and_filters():
+    from claude_referral_hunter.sources import public
+
+    atom = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><title>Google AI Ultra + Fi for $0.10 - price error?!</title>
+        <content>promo glitch, grab it fast</content>
+        <published>2026-12-24T12:00:00+00:00</published>
+        <link href="https://old.reddit.com/r/GoogleFi/comments/abc"/></entry>
+      <entry><title>My pixel battery drains fast</title>
+        <content>anyone else? no deal here</content>
+        <published>2026-12-24T12:00:00+00:00</published>
+        <link href="https://old.reddit.com/r/GoogleFi/comments/def"/></entry>
+    </feed>"""
+    resp = mock.MagicMock()
+    resp.content = atom.encode()
+    with mock.patch.object(public.http, "get", return_value=resp), mock.patch("time.sleep"):
+        found = public.deals(subs=["GoogleFi"], queries=[])
+    assert len(found) == 1
+    assert found[0].target == "deal"
+    assert found[0].url == "https://old.reddit.com/r/GoogleFi/comments/abc"
+
+
+def test_deal_freshness_override():
+    old_deal = Finding("https://old.reddit.com/r/GoogleFi/comments/x", "deals",
+                       "price error", posted_ts=time.time() - 1800, target="deal")
+    old_pass = Finding("https://claude.ai/referral/Old1", "x", posted_ts=time.time() - 1800)
+    src = Source("t", lambda: [old_deal, old_pass], 1)
+    hunter = Hunter([src], store=SeenStore(None), fresh_max_age=600,
+                    fresh_overrides={"deal": 3600})
+    fresh = hunter.scan()
+    # the 30-min-old deal passes its 1h window; the 30-min-old pass does not
+    assert [f.target for f in fresh] == ["deal"]
+
+
 def test_desktop_notifier_never_raises():
     n = DesktopNotifier(sound=True)
     winsound = mock.MagicMock()
