@@ -11,7 +11,8 @@ from bs4 import BeautifulSoup
 from .. import http
 from ..models import Finding, extract_links, parse_ts
 
-KEYWORDS = ("referral", "trial", "invite", "free week", "7 day", "7-day", "claude pro", "claude.ai/")
+KEYWORDS = ("referral", "trial", "invite", "free week", "7 day", "7-day", "claude pro", "claude.ai/",
+            "nitro", "discord.gift", "canva", "perplexity")
 
 
 def _relevant(text: str) -> bool:
@@ -185,6 +186,9 @@ def reddit_fast(subs: Iterable[str] = ("ClaudeCode", "ClaudeAI", "Anthropic", "c
         feeds.append(f"https://old.reddit.com/r/{sub}/comments/.rss?limit=50")
     feeds.append("https://old.reddit.com/search.rss?q=claude.ai%2Freferral&sort=new&limit=50")
     feeds.append("https://old.reddit.com/search.rss?q=%22guest+pass%22+claude&sort=new&limit=50")
+    feeds.append("https://old.reddit.com/search.rss?q=discord.gift&sort=new&limit=50")
+    feeds.append("https://old.reddit.com/search.rss?q=canva.com%2Fbrand%2Fjoin&sort=new&limit=50")
+    feeds.append("https://old.reddit.com/search.rss?q=perplexity+referral&sort=new&limit=50")
 
     feed_token = os.getenv("REDDIT_FEED_TOKEN", "").strip()
     feed_user = os.getenv("REDDIT_USERNAME", "").strip()

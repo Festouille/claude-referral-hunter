@@ -79,6 +79,14 @@ def _pick_proxy() -> Optional[dict]:
     return {"http": p, "https": p}
 
 
+def check_link(finding) -> Validity:
+    """Validate a Finding. Only Claude has a public status endpoint — every
+    other target returns None (unknown), which notifiers treat as 'open it'."""
+    if getattr(finding, "target", "claude") not in ("", "claude"):
+        return None
+    return check(finding.code)
+
+
 def check(code: str, *, attempts: int = 2) -> Validity:
     """Is ``claude.ai/referral/<code>`` still claimable? None = unknown.
 

@@ -45,11 +45,24 @@ def render(findings: Sequence[Finding], style: str = "plain", *, tz_offset_hours
     ital = {"whatsapp": ("_", "_"), "telegram_html": ("<i>", "</i>"), "markdown": ("_", "_")}.get(style, ("", ""))
     esc = html.escape if style == "telegram_html" else (lambda s: s)
 
-    head = f"{bold[0]}🎁 Claude referral link{'s' if len(findings) > 1 else ''} (fresh){bold[1]}"
+    from ..models import TARGETS
+
+    kinds = {getattr(f, "target", "claude") or "claude" for f in findings}
+    if kinds == {"claude"}:
+        what = f"Claude referral link{'s' if len(findings) > 1 else ''}"
+    elif len(kinds) == 1:
+        label = TARGETS.get(kinds.pop(), (None, "referral"))[1]
+        what = f"{label} link{'s' if len(findings) > 1 else ''}"
+    else:
+        what = "referral links"
+    head = f"{bold[0]}🎁 {what} (fresh){bold[1]}"
     lines = [head, ""]
     for f in list(findings)[:limit]:
         who = f" {esc(f.author)}" if f.author else ""
-        lines.append(f"• {bold[0]}{esc(f.source)}{bold[1]}{who} — {ital[0]}{_age(f, now)}{ital[1]}")
+        tag = ""
+        if getattr(f, "target", "claude") not in ("", "claude"):
+            tag = f" [{esc(f.target)}]"
+        lines.append(f"• {bold[0]}{esc(f.source)}{bold[1]}{tag}{who} — {ital[0]}{_age(f, now)}{ital[1]}")
         when = _clock(f.posted_ts, tz)
         if when:
             lines.append(f"  🕐 {when}")

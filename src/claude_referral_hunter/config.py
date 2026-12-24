@@ -83,6 +83,9 @@ def _interval(name: str, default: float) -> float:
 
 
 def build_sources(s: Settings) -> list[Source]:
+    from . import models
+
+    models.set_targets(env_list("CRH_TARGETS", "claude,nitro,canva,perplexity"))
     sources: list[Source] = []
     reddit_oauth = bool(env("REDDIT_CLIENT_ID") and env("REDDIT_CLIENT_SECRET"))
     for name in s.public_sources:
@@ -102,7 +105,9 @@ def build_sources(s: Settings) -> list[Source]:
 
     cookies = env("X_COOKIES_FILE", s.path("x_cookies.json"))
     if os.path.exists(cookies):
-        x = XSearch(cookies, env_list("X_QUERIES", "claude.ai/referral"), qid=env("X_SEARCH_QID"),
+        x = XSearch(cookies, env_list("X_QUERIES",
+                                      "claude.ai/referral,discord.gift,canva.com/brand/join,perplexity.ai referral"),
+                    qid=env("X_SEARCH_QID"),
                     features_json=env("X_SEARCH_FEATURES"), timeout=env_float("X_TIMEOUT", 20))
         sources.append(Source("x", x.fetch, _interval("x", 30)))
 
@@ -135,8 +140,19 @@ def build_notifiers(s: Settings) -> list:
     if env("OPENWA_BASE_URL") and env("OPENWA_API_KEY") and env_list("OPENWA_CHAT_IDS"):
         out.append(OpenWANotifier(env("OPENWA_BASE_URL"), env("OPENWA_API_KEY"), env("OPENWA_SESSION", "default"),
                                   env_list("OPENWA_CHAT_IDS"), tz))
+    # Discord: one webhook per channel possible — DISCORD_WEBHOOK_URL_NITRO etc.
+    # DISCORD_WEBHOOK_URL is the fallback for targets without a dedicated channel.
+    from . import models
+
+    dedicated = {}
+    for target in models.enabled_targets():
+        url = env(f"DISCORD_WEBHOOK_URL_{target.upper()}")
+        if url:
+            dedicated[target] = url
+            out.append(DiscordNotifier(url, tz, targets={target}))
     if env("DISCORD_WEBHOOK_URL"):
-        out.append(DiscordNotifier(env("DISCORD_WEBHOOK_URL"), tz))
+        rest = models.enabled_targets() - set(dedicated)
+        out.append(DiscordNotifier(env("DISCORD_WEBHOOK_URL"), tz, targets=rest or None))
     if env("WEBHOOK_URL"):
         out.append(WebhookNotifier(env("WEBHOOK_URL"), env("WEBHOOK_SECRET"), tz))
     if env_bool("CRH_DESKTOP", False):

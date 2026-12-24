@@ -78,7 +78,7 @@ class TelegramBotNotifier:
             return None
 
     def _send_verified(self, f: Finding) -> None:
-        from ..validator import check
+        from ..validator import check_link
 
         age = f.age_sec()
         age_txt = "just now" if age is None or age < 120 else f"{int(age // 60)} min ago"
@@ -89,7 +89,7 @@ class TelegramBotNotifier:
         for chat in self.chat_ids:
             result = self._api("sendMessage", {"chat_id": chat, "text": head + "\nStatus: ⏳ verifying…",
                                                "parse_mode": "HTML", "disable_web_page_preview": False})
-            valid = check(f.code)
+            valid = check_link(f)
             if valid is True:
                 status = "Status: ✅ <b>VALID — claim now before it's gone!</b>"
             elif valid is False:
@@ -196,12 +196,24 @@ class OpenWANotifier:
 
 
 class DiscordNotifier:
+    """Discord webhook. With ``targets`` set, only those findings are sent —
+    point one webhook per channel: #claude, #nitro, #canva, #perplexity."""
+
     name = "discord"
 
-    def __init__(self, webhook_url: str, tz_offset_hours: float = 0) -> None:
+    def __init__(self, webhook_url: str, tz_offset_hours: float = 0,
+                 targets: Optional[set] = None) -> None:
         self.url, self.tz = webhook_url, tz_offset_hours
+        self.targets = set(targets) if targets else None
+        if self.targets:
+            self.name = f"discord:{','.join(sorted(self.targets))}"
 
     def send(self, findings: Sequence[Finding]) -> None:
+        if self.targets is not None:
+            findings = [f for f in findings
+                        if (getattr(f, "target", "") or "claude") in self.targets]
+            if not findings:
+                return
         for part in split_text(render(findings, "markdown", tz_offset_hours=self.tz), 1900):
             resp = _post(self.url, json={"content": part, "allowed_mentions": {"parse": []}})
             if resp.status_code >= 400:
@@ -274,10 +286,10 @@ class BrowserOpener:
     def send(self, findings: Sequence[Finding]) -> None:
         import webbrowser
 
-        from ..validator import check
+        from ..validator import check_link
 
         for f in list(findings)[: self.max_per_batch]:
-            if self.validate and check(f.code) is False:
+            if self.validate and check_link(f) is False:
                 logger.info("browser: %s already claimed — not opening", f.code)
                 continue
             webbrowser.open(f.url)
@@ -385,10 +397,10 @@ class DesktopNotifier:
             logger.debug("desktop popup failed: %s", exc)
 
     def send(self, findings: Sequence[Finding]) -> None:
-        from ..validator import check
+        from ..validator import check_link
 
         for f in list(findings)[:3]:
-            valid = check(f.code) if self.validate else None
+            valid = check_link(f) if self.validate else None
             if valid is False:
                 logger.info("desktop: %s already claimed — staying quiet", f.code)
                 continue
@@ -400,3 +412,4 @@ class DesktopNotifier:
                 self._play(urgent)
             if not self.validate:
                 break  # without validation one alert per batch is enough
+

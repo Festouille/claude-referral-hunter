@@ -4,7 +4,7 @@ import time
 from unittest import mock
 
 from claude_referral_hunter.hunter import Hunter
-from claude_referral_hunter.models import Finding
+from claude_referral_hunter.models import Finding, extract_links
 from claude_referral_hunter.notifiers.channels import BrowserOpener, DesktopNotifier
 from claude_referral_hunter.sources.base import Source
 from claude_referral_hunter.store import SeenStore
@@ -106,6 +106,60 @@ def test_browser_respects_batch_cap():
 
 
 # ── desktop notifier ───────────────────────────────────────────────────
+
+# ── multi-target hunting ───────────────────────────────────────────────
+
+def test_extract_multiple_targets():
+    from claude_referral_hunter import models
+
+    models.set_targets(["claude", "nitro", "canva", "perplexity"])
+    text = ("claude: https://claude.ai/referral/AbC1 "
+            "nitro: https://discord.gift/xYz123Ab "
+            "canva: https://www.canva.com/brand/join?token=ABC123_jtm "
+            "perp: https://perplexity.ai/pro?referral_code=ZZ99")
+    links = extract_links(text)
+    assert len(links) == 4
+    by_target = {Finding(u, "t").target for u in links}
+    assert by_target == {"claude", "nitro", "canva", "perplexity"}
+    assert Finding("https://discord.gift/xYz123Ab", "t").code == "xYz123Ab"
+    assert Finding("https://discord.gift/xYz123Ab?s=x", "t").key == \
+        Finding("https://discord.gift/xYz123Ab", "t").key
+
+
+def test_targets_can_be_restricted():
+    from claude_referral_hunter import models
+
+    models.set_targets(["nitro"])
+    assert extract_links("https://claude.ai/referral/AbC1 https://discord.gift/xYz123Ab") == \
+        ["https://discord.gift/xYz123Ab"]
+    models.set_targets(["claude", "nitro", "canva", "perplexity"])  # restore
+
+
+def test_non_claude_targets_skip_validation():
+    from claude_referral_hunter import validator
+
+    nitro = Finding("https://discord.gift/xYz123Ab", "t")
+    assert validator.check_link(nitro) is None  # no API for nitro: treated as "open it"
+
+
+def test_discord_routing_per_channel():
+    from claude_referral_hunter.notifiers.channels import DiscordNotifier
+
+    posts = []
+
+    class R:
+        status_code = 200
+        text = "ok"
+
+    nitro = Finding("https://discord.gift/xYz123Ab", "t", posted_ts=time.time())
+    claude = Finding("https://claude.ai/referral/AbC1", "t", posted_ts=time.time())
+    with mock.patch("requests.post", side_effect=lambda url, **kw: posts.append(url) or R()):
+        DiscordNotifier("https://hook/nitro", targets={"nitro"}).send([nitro, claude])
+        assert posts == ["https://hook/nitro"]
+        posts.clear()
+        DiscordNotifier("https://hook/claude", targets={"claude"}).send([nitro])
+        assert posts == []  # nothing for the claude channel in a nitro batch
+
 
 def test_desktop_notifier_never_raises():
     n = DesktopNotifier(sound=True)
