@@ -85,7 +85,8 @@ def _interval(name: str, default: float) -> float:
 def build_sources(s: Settings) -> list[Source]:
     from . import models
 
-    models.set_targets(env_list("CRH_TARGETS", "claude,nitro,canva,perplexity,deal"))
+    models.set_targets(env_list(
+        "CRH_TARGETS", "claude,nitro,canva,perplexity,chatgpt,grok,gemini,deal"))
     sources: list[Source] = []
     reddit_oauth = bool(env("REDDIT_CLIENT_ID") and env("REDDIT_CLIENT_SECRET"))
     for name in s.public_sources:
@@ -122,6 +123,7 @@ def build_sources(s: Settings) -> list[Source]:
         sources.append(Source("x", x.fetch, x_interval))
         more = env_list("X_MORE_QUERIES",
                         "discord.gift,canva.com/brand/join,perplexity.ai referral,"
+                        "chatgpt.com/rf,grok.com/refer/bot,g.co/g1referral,"
                         "price error,erreur de prix,glitch deal,价格错误,薅羊毛")
         if more:
             x_more = XSearch(cookies, more,

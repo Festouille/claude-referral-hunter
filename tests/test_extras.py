@@ -112,15 +112,21 @@ def test_browser_respects_batch_cap():
 def test_extract_multiple_targets():
     from claude_referral_hunter import models
 
-    models.set_targets(["claude", "nitro", "canva", "perplexity"])
+    models.set_targets(["claude", "nitro", "canva", "perplexity", "chatgpt", "grok", "gemini"])
     text = ("claude: https://claude.ai/referral/AbC1 "
             "nitro: https://discord.gift/xYz123Ab "
             "canva: https://www.canva.com/brand/join?token=ABC123_jtm "
-            "perp: https://perplexity.ai/pro?referral_code=ZZ99")
+            "perp: https://perplexity.ai/pro?referral_code=ZZ99 "
+            "gpt: https://chatgpt.com/rf/43FXWR6X "
+            "grok: https://grok.com/refer/bot?code=2YXS3T3HMHC4 "
+            "gemini: g.co/g1referral/GLRWJTDM")
     links = extract_links(text)
-    assert len(links) == 4
+    assert len(links) == 7
     by_target = {Finding(u, "t").target for u in links}
-    assert by_target == {"claude", "nitro", "canva", "perplexity"}
+    assert by_target == {"claude", "nitro", "canva", "perplexity", "chatgpt", "grok", "gemini"}
+    assert Finding("https://chatgpt.com/rf/43FXWR6X", "t").code == "43FXWR6X"
+    assert Finding("https://grok.com/refer/bot?code=2YXS3T3HMHC4", "t").code == "2YXS3T3HMHC4"
+    assert Finding("https://g.co/g1referral/GLRWJTDM", "t").code == "GLRWJTDM"
     assert Finding("https://discord.gift/xYz123Ab", "t").code == "xYz123Ab"
     assert Finding("https://discord.gift/xYz123Ab?s=x", "t").key == \
         Finding("https://discord.gift/xYz123Ab", "t").key
@@ -132,7 +138,7 @@ def test_targets_can_be_restricted():
     models.set_targets(["nitro"])
     assert extract_links("https://claude.ai/referral/AbC1 https://discord.gift/xYz123Ab") == \
         ["https://discord.gift/xYz123Ab"]
-    models.set_targets(["claude", "nitro", "canva", "perplexity"])  # restore
+    models.set_targets(["claude", "nitro", "canva", "perplexity", "chatgpt", "grok", "gemini"])  # restore
 
 
 def test_non_claude_targets_skip_validation():

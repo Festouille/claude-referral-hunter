@@ -28,10 +28,20 @@ TARGETS: dict[str, tuple[re.Pattern, str]] = {
     "perplexity": (re.compile(
         r"perplexity\.ai/(?:pro\?referral_code=|invite/|r/)([A-Za-z0-9_\-]+)", re.IGNORECASE),
         "Perplexity Pro"),
+    "chatgpt": (re.compile(
+        r"(?:chatgpt\.com|chat\.openai\.com)/rf/([A-Za-z0-9_\-]+)", re.IGNORECASE),
+        "ChatGPT invite"),
+    "grok": (re.compile(
+        r"grok\.com/refer(?:/bot)?\?code=([A-Za-z0-9_\-]+)", re.IGNORECASE),
+        "Grok / X Premium trial"),
+    "gemini": (re.compile(
+        r"g\.co/g1referral/([A-Za-z0-9_\-]+)", re.IGNORECASE),
+        "Google AI Pro invite"),
     # pseudo-target: glitch deals / promos have no magic URL — the deals source
     # creates findings pointing at the post itself. Regex never matches.
     "deal": (re.compile(r"(?!)"), "Bon plan / deal"),
 }
+_BARE_GEMINI_RE = re.compile(r"(?<![\w./])g\.co/g1referral/[A-Za-z0-9_\-]+", re.IGNORECASE)
 _URL_RE = {
     name: re.compile(r"https?://(?:www\.)?" + pattern.pattern, re.IGNORECASE)
     for name, (pattern, _label) in TARGETS.items()
@@ -54,6 +64,8 @@ def target_of(url: str) -> str:
     for name in _enabled:
         if _URL_RE[name].search(url or ""):
             return name
+        if name == "gemini" and _BARE_GEMINI_RE.search(url or ""):
+            return name
     return "claude"
 
 # Post text that tells you the pass is already gone — don't notify for these.
@@ -73,6 +85,12 @@ def extract_links(text: str) -> list[str]:
             continue
         for match in _URL_RE[name].finditer(text or ""):
             url = match.group(0).rstrip(").,;!?\"'")
+            if url not in seen:
+                seen.add(url)
+                out.append(url)
+    if "gemini" in _enabled:
+        for match in _BARE_GEMINI_RE.finditer(text or ""):
+            url = "https://" + match.group(0).rstrip(").,;!?\"'")
             if url not in seen:
                 seen.add(url)
                 out.append(url)
