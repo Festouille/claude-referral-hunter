@@ -24,6 +24,23 @@ def test_tg_message_text_entities_preview():
     assert all(f.source == "tg_relay:notifierbot" for f in found)
 
 
+def test_discover_search_qid_reads_public_bundle():
+    html = '<script src="https://abs.twimg.com/responsive-web/client-web/main.abc123.js"></script>'
+    bundle = 'e.exports={queryId:"sWZ1gDRWJeyq091NSuyu8A",operationName:"SearchTimeline",operationType:"query"}'
+    pages = {
+        "https://x.com/i/jf/": html,
+        "https://abs.twimg.com/responsive-web/client-web/main.abc123.js": bundle,
+    }
+
+    class Resp:
+        def __init__(self, text):
+            self.text = text
+
+    cred._discovered_qid = ""
+    with mock.patch.object(cred.http, "get", side_effect=lambda url, **kw: Resp(pages[url])):
+        assert cred.discover_search_qid(force=True) == "sWZ1gDRWJeyq091NSuyu8A"
+
+
 def test_x_tweet_expands_tco():
     tweet = SimpleNamespace(full_text="free week https://t.co/a", id="42",
                             urls=[{"url": "https://t.co/a", "expanded_url": "https://claude.ai/referral/AbC?s=android"}],
@@ -51,7 +68,9 @@ def test_x_backoff_on_404_and_rate_limit():
     class NotFound(Exception):
         pass
 
-    with mock.patch.object(cred.RUNNER, "run", side_effect=NotFound()), mock.patch.object(x, "_fetch", mock.MagicMock()):
+    with mock.patch.object(cred.RUNNER, "run", side_effect=NotFound()), \
+         mock.patch.object(x, "_fetch", mock.MagicMock()), \
+         mock.patch.object(cred, "discover_search_qid", return_value=x.qid):
         assert x.fetch() == []
     assert x.backoff.until - time.time() > 1700
     assert x.fetch() == []  # held, no call

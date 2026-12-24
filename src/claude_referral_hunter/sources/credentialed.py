@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import re
 import threading
 import time
 from typing import Any, Optional
@@ -24,6 +26,8 @@ import requests
 from .. import http
 from ..models import Finding, extract_links, parse_ts
 from .base import Backoff
+
+logger = logging.getLogger("claude_referral_hunter")
 
 
 class AsyncRunner:
@@ -112,10 +116,11 @@ class TelegramRelay:
 
 # ── X / Twitter (twikit) ─────────────────────────────────────────────────
 
-# X rotates GraphQL query ids. Verified 2026-10-13; override with X_SEARCH_QID
-# when the log says "SearchTimeline query id expired (404)" — copy the new one
-# from x.com DevTools → Network → SearchTimeline.
-X_SEARCH_QID_DEFAULT = "irezafrnzav4Ulf1vDkEBg"
+# X rotates GraphQL query ids. Override with X_SEARCH_QID if auto-discovery fails.
+X_SEARCH_QID_DEFAULT = "sWZ1gDRWJeyq091NSuyu8A"  # live x.com bundle, 2026-12-25
+_SEARCH_QID_RE = re.compile(r'queryId:"([^"]+)",operationName:"SearchTimeline"')
+_MAIN_JS_RE = re.compile(r'https://abs\.twimg\.com/responsive-web/client-web/main\.[^"\']+\.js')
+_discovered_qid = ""
 X_SEARCH_FEATURES = {
     "articles_preview_enabled": True,
     "c9s_tweet_anatomy_moderator_badge_enabled": True,
@@ -148,6 +153,28 @@ X_SEARCH_FEATURES = {
     "premium_content_api_read_enabled": False,
     "profile_label_improvements_pcf_label_in_post_enabled": False,
 }
+
+
+def discover_search_qid(*, force: bool = False) -> str:
+    """Read the current SearchTimeline query id from x.com's public JS bundle."""
+    global _discovered_qid
+    if _discovered_qid and not force:
+        return _discovered_qid
+    page = http.get("https://x.com/i/jf/")
+    if not page:
+        return ""
+    main = _MAIN_JS_RE.search(page.text or "")
+    if not main:
+        return ""
+    bundle = http.get(main.group(0), timeout=30)
+    if not bundle:
+        return ""
+    found = _SEARCH_QID_RE.search(bundle.text or "")
+    if not found:
+        return ""
+    _discovered_qid = found.group(1)
+    logger.info("X SearchTimeline query id %s", _discovered_qid)
+    return _discovered_qid
 
 
 def x_tweet_findings(tweet: Any, deal_keywords: tuple = ()) -> list[Finding]:
@@ -334,6 +361,7 @@ class XSearch:
         self.lane = lane
         self.budget = budget or XBudget(min_period={lane: 10.0})
         self._rr = 0
+        self._qid_locked = bool(qid)
         self.qid = qid or X_SEARCH_QID_DEFAULT
         self.features = dict(X_SEARCH_FEATURES)
         if features_json:
@@ -354,6 +382,10 @@ class XSearch:
         from twikit import Client
 
         if self.client is None:
+            if not self._qid_locked:
+                fresh = discover_search_qid()
+                if fresh:
+                    self.qid = fresh
             self._patch()
             with open(self.cookies_file, encoding="utf-8") as fh:
                 cookies = json.load(fh)
@@ -386,6 +418,12 @@ class XSearch:
                 self.backoff.hold((reset - time.time()) if reset else 300, "rate limited by X")
             elif name == "NotFound":
                 self.client = None
+                if not self._qid_locked:
+                    fresh = discover_search_qid(force=True)
+                    if fresh and fresh != self.qid:
+                        logger.warning("X SearchTimeline query id rotated %s → %s", self.qid, fresh)
+                        self.qid = fresh
+                        return []  # next cycle retries with the new id
                 self.backoff.hold(1800, "SearchTimeline query id expired (404) — set X_SEARCH_QID (see README)")
             elif name == "BadRequest":
                 self.backoff.hold(1800, f"400 from X (feature flags changed? set X_SEARCH_FEATURES) {exc}"[:200])
