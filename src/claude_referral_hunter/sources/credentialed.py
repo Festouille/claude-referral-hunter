@@ -150,8 +150,13 @@ X_SEARCH_FEATURES = {
 }
 
 
-def x_tweet_findings(tweet: Any) -> list[Finding]:
-    """Links in one twikit Tweet (t.co links expanded through its url entities)."""
+def x_tweet_findings(tweet: Any, deal_keywords: tuple = ()) -> list[Finding]:
+    """Links in one twikit Tweet (t.co links expanded through its url entities).
+
+    With ``deal_keywords``, a tweet without any target link but matching a
+    keyword (price error, bon plan…) becomes a finding for the tweet itself —
+    for a glitch deal, the post is the thing to open.
+    """
     text = getattr(tweet, "full_text", None) or getattr(tweet, "text", None) or ""
     expanded = [
         (u.get("expanded_url") or u.get("url") or "") if isinstance(u, dict) else str(u)
@@ -161,15 +166,174 @@ def x_tweet_findings(tweet: Any) -> list[Finding]:
     ts = created.timestamp() if created is not None else parse_ts(getattr(tweet, "created_at", None))
     handle = getattr(getattr(tweet, "user", None), "screen_name", "") or ""
     tid = getattr(tweet, "id", "") or ""
-    return [Finding(link, "x", _squash(text), posted_ts=ts, author=f"@{handle}" if handle else "",
-                    permalink=f"https://x.com/{handle}/status/{tid}" if handle and tid else "")
-            for link in extract_links(text + "\n" + "\n".join(expanded))]
+    permalink = f"https://x.com/{handle}/status/{tid}" if handle and tid else ""
+    out = [Finding(link, "x", _squash(text), posted_ts=ts, author=f"@{handle}" if handle else "",
+                   permalink=permalink)
+           for link in extract_links(text + "\n" + "\n".join(expanded))]
+    if not out and deal_keywords and permalink:
+        low = text.lower()
+        if any(k in low for k in deal_keywords):
+            out.append(Finding(permalink, "x", _squash(text), posted_ts=ts,
+                               author=f"@{handle}" if handle else "", target="deal"))
+    return out
+
+
+class XBudget:
+    """Shared rate-limit budget for all X search lanes on one account.
+
+    X reports its SearchTimeline allowance in response headers
+    (``x-rate-limit-limit``, ``-remaining``, ``-reset``). Every request made
+    through this budget observes those headers and spaces the next request so
+    the window is spread evenly instead of burnt in a burst followed by a long
+    429 pause. The fast lane (Claude passes) is served first; the secondary
+    lane can only use up to ``more_share`` of the window's requests.
+    """
+
+    def __init__(self, *, window: float = 900.0, default_limit: int = 50,
+                 more_share: float = 0.25, min_period: Optional[dict] = None) -> None:
+        self.window = window
+        self.limit = default_limit
+        self.more_share = max(0.0, min(0.9, more_share))
+        self.min_period = dict(min_period or {})
+        self.remaining: Optional[int] = None
+        self.reset_at = 0.0
+        self.more_spent = 0
+        self._next: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _roll(self, now: float) -> None:
+        """Start a fresh window once the previous reset time has passed."""
+        if self.reset_at and now >= self.reset_at:
+            self.remaining = self.limit
+            self.reset_at = 0.0
+            self.more_spent = 0
+
+    @staticmethod
+    def _header(headers: Any, name: str) -> Optional[str]:
+        if not headers:
+            return None
+        try:
+            value = headers.get(name)
+        except Exception:
+            value = None
+        if value is None:
+            try:
+                for k, v in dict(headers).items():
+                    if str(k).lower() == name:
+                        return str(v)
+            except Exception:
+                return None
+        return None if value is None else str(value)
+
+    def _period(self, lane: str, now: float) -> float:
+        if lane == "more":
+            period = self.window / max(1.0, self.limit * self.more_share)
+        else:
+            period = self.window / max(1.0, self.limit * (1.0 - self.more_share))
+            # If the window is running low (e.g. shared with manual browsing),
+            # stretch the fast lane rather than walk into a 429.
+            if self.remaining is not None and self.reset_at > now:
+                expected = max(1.0, self.limit * (self.reset_at - now) / self.window)
+                if self.remaining < expected * 0.5:
+                    period *= 2
+        return max(float(self.min_period.get(lane, 10.0)), period)
+
+    def observe(self, headers: Any, now: Optional[float] = None) -> None:
+        """Update the budget from one SearchTimeline response's headers."""
+        now = time.time() if now is None else now
+        raw_limit = self._header(headers, "x-rate-limit-limit")
+        raw_left = self._header(headers, "x-rate-limit-remaining")
+        raw_reset = self._header(headers, "x-rate-limit-reset")
+        if raw_limit is None and raw_left is None and raw_reset is None:
+            return
+        with self._lock:
+            self._roll(now)
+            try:
+                if raw_limit is not None and int(float(raw_limit)) > 0:
+                    self.limit = int(float(raw_limit))
+            except (TypeError, ValueError):
+                pass
+            try:
+                if raw_reset is not None:
+                    reset = float(raw_reset)
+                    if reset > self.reset_at + 1:
+                        self.more_spent = 0  # new X window
+                    if reset > 0:
+                        self.reset_at = reset
+            except (TypeError, ValueError):
+                pass
+            try:
+                if raw_left is not None:
+                    self.remaining = max(0, int(float(raw_left)))
+            except (TypeError, ValueError):
+                pass
+            # Re-pace both lanes from this observation so a newly discovered
+            # limit takes effect immediately.
+            for lane in ("x", "more"):
+                target = now + self._period(lane, now)
+                self._next[lane] = max(self._next.get(lane, 0.0), target)
+
+    def take(self, lane: str, now: Optional[float] = None) -> bool:
+        """Reserve one request for ``lane``; False means wait or stay quiet."""
+        now = time.time() if now is None else now
+        with self._lock:
+            self._roll(now)
+            if self.remaining is not None and self.remaining <= 0:
+                return False
+            if now < self._next.get(lane, 0.0):
+                return False
+            if lane == "more":
+                allowance = int(self.limit * self.more_share)
+                if self.more_spent >= allowance:
+                    return False
+                self.more_spent += 1
+            period = self._period(lane, now)
+            self._next[lane] = now + period
+            if self.remaining is not None:
+                self.remaining = max(0, self.remaining - 1)
+            return True
+
+    def snapshot(self, now: Optional[float] = None) -> dict:
+        """Read-only view of the budget (tests / diagnostics)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            self._roll(now)
+            return {"limit": self.limit, "remaining": self.remaining, "reset_at": self.reset_at,
+                    "more_spent": self.more_spent, "next": dict(self._next)}
+
+
+def _timeline_tweets(client: Any, data: dict) -> list:
+    """Tweets from a SearchTimeline response, without dropping the HTTP headers."""
+    from twikit.tweet import tweet_from_data
+    from twikit.utils import find_dict
+
+    instructions = find_dict(data, "instructions", find_one=True)
+    if not instructions:
+        return []
+    entries = find_dict(instructions[0], "entries", find_one=True)
+    items = entries[0] if entries else []
+    tweets = []
+    for item in items:
+        if not str(item.get("entryId", "")).startswith(("tweet", "search-grid")):
+            continue
+        try:
+            tweet = tweet_from_data(client, item)
+        except KeyError:
+            tweet = None
+        if tweet is not None:
+            tweets.append(tweet)
+    return tweets
 
 
 class XSearch:
     def __init__(self, cookies_file: str, queries: list[str], *, qid: str = "", features_json: str = "",
-                 timeout: float = 20) -> None:
+                 timeout: float = 20, deal_keywords: tuple = (), lane: str = "x",
+                 budget: Optional[XBudget] = None) -> None:
         self.cookies_file, self.queries = cookies_file, queries
+        self.deal_keywords = tuple(deal_keywords)
+        self.lane = lane
+        self.budget = budget or XBudget(min_period={lane: 10.0})
+        self._rr = 0
         self.qid = qid or X_SEARCH_QID_DEFAULT
         self.features = dict(X_SEARCH_FEATURES)
         if features_json:
@@ -196,20 +360,28 @@ class XSearch:
             client = Client("en-US", timeout=self.timeout)
             client.set_cookies(cookies)
             self.client = client
+        if not self.queries:
+            return []
+        query = self.queries[self._rr % len(self.queries)]
+        self._rr += 1
+        data, response = await self.client.gql.search_timeline(query, "Latest", 20, None)
+        self.budget.observe(getattr(response, "headers", None))
         out: list[Finding] = []
-        for q in self.queries:
-            for tweet in await self.client.search_tweet(q, "Latest", count=20):
-                out.extend(x_tweet_findings(tweet))
+        for tweet in _timeline_tweets(self.client, data):
+            out.extend(x_tweet_findings(tweet, self.deal_keywords))
         return out
 
     def fetch(self) -> list[Finding]:
         if self.backoff.active():
+            return []
+        if not self.budget.take(self.lane):
             return []
         try:
             return RUNNER.run(self._fetch())
         except Exception as exc:
             name = type(exc).__name__
             if name == "TooManyRequests":
+                self.budget.observe(getattr(exc, "headers", None))
                 reset = getattr(exc, "rate_limit_reset", None)
                 self.backoff.hold((reset - time.time()) if reset else 300, "rate limited by X")
             elif name == "NotFound":

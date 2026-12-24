@@ -22,7 +22,7 @@ from .notifiers.channels import (
     WhatsAppCloudNotifier,
 )
 from .sources.base import Source
-from .sources.credentialed import RedditOAuth, TelegramRelay, ThreadsSearch, XSearch
+from .sources.credentialed import RedditOAuth, TelegramRelay, ThreadsSearch, XBudget, XSearch
 from .sources.public import PUBLIC_SOURCES
 from .store import SeenStore
 
@@ -68,7 +68,7 @@ class Settings:
             allow_undated=env_bool("CRH_ALLOW_UNDATED", False),
             workers=int(env_float("CRH_WORKERS", 6)),
             cycle_timeout=env_float("CRH_CYCLE_TIMEOUT", 60),
-            tick=env_float("CRH_TICK", 5),
+            tick=env_float("CRH_TICK", 1),
             tz_offset=env_float("CRH_TZ_OFFSET", 0),
             public_sources=env_list("CRH_SOURCES", DEFAULT_PUBLIC),
             console=env_bool("CRH_CONSOLE", True),
@@ -105,11 +105,31 @@ def build_sources(s: Settings) -> list[Source]:
 
     cookies = env("X_COOKIES_FILE", s.path("x_cookies.json"))
     if os.path.exists(cookies):
-        x = XSearch(cookies, env_list("X_QUERIES",
-                                      "claude.ai/referral,discord.gift,canva.com/brand/join,perplexity.ai referral"),
+        from .sources.public import DEAL_KEYWORDS
+
+        deal_kw = tuple(DEAL_KEYWORDS) if "deal" in models.enabled_targets() else ()
+        # Fast lane: only Claude passes, polled often. Extra queries share the
+        # same account and the same header-aware budget, with a guaranteed share
+        # kept for the fast lane so X never rate-limits both to a halt.
+        x_interval = _interval("x", 10)
+        more_interval = _interval("x_more", 15)
+        budget = XBudget(more_share=env_float("X_MORE_SHARE", 0.25),
+                         min_period={"x": x_interval, "more": more_interval})
+        x = XSearch(cookies, env_list("X_QUERIES", "claude.ai/referral"),
                     qid=env("X_SEARCH_QID"),
-                    features_json=env("X_SEARCH_FEATURES"), timeout=env_float("X_TIMEOUT", 20))
-        sources.append(Source("x", x.fetch, _interval("x", 30)))
+                    features_json=env("X_SEARCH_FEATURES"), timeout=env_float("X_TIMEOUT", 20),
+                    lane="x", budget=budget)
+        sources.append(Source("x", x.fetch, x_interval))
+        more = env_list("X_MORE_QUERIES",
+                        "discord.gift,canva.com/brand/join,perplexity.ai referral,"
+                        "price error,erreur de prix,glitch deal,价格错误,薅羊毛")
+        if more:
+            x_more = XSearch(cookies, more,
+                             qid=env("X_SEARCH_QID"),
+                             features_json=env("X_SEARCH_FEATURES"), timeout=env_float("X_TIMEOUT", 20),
+                             deal_keywords=deal_kw, lane="more", budget=budget)
+            x_more.backoff = x.backoff  # one 429 pauses both lanes
+            sources.append(Source("x_more", x_more.fetch, more_interval))
 
     if reddit_oauth:
         reddit = RedditOAuth(env("REDDIT_CLIENT_ID"), env("REDDIT_CLIENT_SECRET"),
@@ -128,6 +148,28 @@ def build_notifiers(s: Settings) -> list:
     out: list = []
     if s.console:
         out.append(ConsoleNotifier(tz))
+    # Fast channels first: Discord and the browser must not wait for Telegram
+    # validation, which can take several seconds per link.
+    from . import models
+
+    lang = env("CRH_TRANSLATE_LANG", "fr")
+    dedicated = {}
+    for target in models.enabled_targets():
+        url = env(f"DISCORD_WEBHOOK_URL_{target.upper()}")
+        if url:
+            dedicated[target] = url
+            out.append(DiscordNotifier(url, tz, targets={target}, translate_lang=lang))
+    if env("DISCORD_WEBHOOK_URL"):
+        rest = models.enabled_targets() - set(dedicated)
+        out.append(DiscordNotifier(env("DISCORD_WEBHOOK_URL"), tz, targets=rest or None,
+                                   translate_lang=lang))
+    if env_bool("CRH_AUTO_OPEN", False):
+        out.append(BrowserOpener(validate=env_bool("CRH_VALIDATE", False),
+                                 max_per_batch=int(env_float("CRH_AUTO_OPEN_MAX", 3))))
+    if env_bool("CRH_DESKTOP", False):
+        out.append(DesktopNotifier(sound=env_bool("CRH_DESKTOP_SOUND", True),
+                                   validate=env_bool("CRH_VALIDATE", False),
+                                   volume=env_float("CRH_DESKTOP_VOLUME", 0.5)))
     if env("TELEGRAM_BOT_TOKEN") and env_list("TELEGRAM_CHAT_IDS"):
         out.append(TelegramBotNotifier(env("TELEGRAM_BOT_TOKEN"), env_list("TELEGRAM_CHAT_IDS"), tz,
                                        validate=env_bool("CRH_VALIDATE", False)))
@@ -140,28 +182,8 @@ def build_notifiers(s: Settings) -> list:
     if env("OPENWA_BASE_URL") and env("OPENWA_API_KEY") and env_list("OPENWA_CHAT_IDS"):
         out.append(OpenWANotifier(env("OPENWA_BASE_URL"), env("OPENWA_API_KEY"), env("OPENWA_SESSION", "default"),
                                   env_list("OPENWA_CHAT_IDS"), tz))
-    # Discord: one webhook per channel possible — DISCORD_WEBHOOK_URL_NITRO etc.
-    # DISCORD_WEBHOOK_URL is the fallback for targets without a dedicated channel.
-    from . import models
-
-    dedicated = {}
-    for target in models.enabled_targets():
-        url = env(f"DISCORD_WEBHOOK_URL_{target.upper()}")
-        if url:
-            dedicated[target] = url
-            out.append(DiscordNotifier(url, tz, targets={target}))
-    if env("DISCORD_WEBHOOK_URL"):
-        rest = models.enabled_targets() - set(dedicated)
-        out.append(DiscordNotifier(env("DISCORD_WEBHOOK_URL"), tz, targets=rest or None))
     if env("WEBHOOK_URL"):
         out.append(WebhookNotifier(env("WEBHOOK_URL"), env("WEBHOOK_SECRET"), tz))
-    if env_bool("CRH_DESKTOP", False):
-        out.append(DesktopNotifier(sound=env_bool("CRH_DESKTOP_SOUND", True),
-                                   validate=env_bool("CRH_VALIDATE", False),
-                                   volume=env_float("CRH_DESKTOP_VOLUME", 0.5)))
-    if env_bool("CRH_AUTO_OPEN", False):
-        out.append(BrowserOpener(validate=env_bool("CRH_VALIDATE", False),
-                                 max_per_batch=int(env_float("CRH_AUTO_OPEN_MAX", 3))))
     return out
 
 

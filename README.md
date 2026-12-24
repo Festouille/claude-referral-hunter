@@ -120,7 +120,8 @@ This is the easiest way to connect bots in Node.js, Go, PHP, n8n, Make, Zapier, 
 | Source | Setup | Speed | Notes |
 |---|---|---|---|
 | `tg_relay` | Telegram user account | seconds | Reads chats/bots/channels that already post links (e.g. another notifier bot). |
-| `x` | spare X account cookies | ~30 s | Most links are shared on X. Against X's ToS, see below. |
+| `x` | spare X account cookies | ~30 s | Most links are shared on X, plus keyword tweets for glitch deals. Against X's ToS, see below. |
+| `deals` | none | ~2 min | Glitch deals / price errors on r/GoogleFi, r/GoogleOne, r/google plus NodeLoc and Linux.do. |
 | `reddit` | Reddit "script" app | ~20 s | Site-wide search plus new posts and comments. Replaces `reddit_rss` when set. |
 | `threads` | Threads API token | ~60 s | Needs Meta **App Review** for `threads_keyword_search`; before that it only returns your own posts. |
 | `reddit_fast` | none | ~15 s | old.reddit.com feeds: new posts **and comments** in the Claude subs plus a site-wide search. The fastest zero-setup source. |

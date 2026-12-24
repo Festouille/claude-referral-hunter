@@ -185,6 +185,59 @@ def test_deals_source_parses_and_filters():
     assert found[0].url == "https://old.reddit.com/r/GoogleFi/comments/abc"
 
 
+def test_x_tweet_becomes_deal_when_keywords_match():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from claude_referral_hunter.sources import credentialed as cred
+
+    deal = SimpleNamespace(
+        full_text="Google Fi price error, grab it now",
+        urls=[], id="99", created_at_datetime=datetime.now(timezone.utc),
+        user=SimpleNamespace(screen_name="deals"),
+    )
+    [f] = cred.x_tweet_findings(deal, deal_keywords=("price error",))
+    assert f.target == "deal"
+    assert f.url == "https://x.com/deals/status/99"
+
+    no_match = SimpleNamespace(
+        full_text="nice weather today",
+        urls=[], id="100", created_at_datetime=datetime.now(timezone.utc),
+        user=SimpleNamespace(screen_name="deals"),
+    )
+    assert cred.x_tweet_findings(no_match, deal_keywords=("price error",)) == []
+
+    # a real referral link still wins over the deal fallback
+    referral = SimpleNamespace(
+        full_text="price error https://claude.ai/referral/Zz9",
+        urls=[], id="101", created_at_datetime=datetime.now(timezone.utc),
+        user=SimpleNamespace(screen_name="deals"),
+    )
+    [g] = cred.x_tweet_findings(referral, deal_keywords=("price error",))
+    assert g.target == "claude" and g.code == "Zz9"
+
+
+def test_discord_rewrites_x_to_fixupx_and_translates_cjk():
+    from claude_referral_hunter.notifiers.channels import DiscordNotifier
+
+    posts = []
+
+    class R:
+        status_code = 204
+        text = "ok"
+
+    en = Finding("https://x.com/alice/status/1", "x", "Google Fi price error",
+                 posted_ts=time.time(), target="deal", permalink="https://x.com/alice/status/1")
+    zh = Finding("https://x.com/bob/status/2", "x", "价格错误 Google Fi 羊毛",
+                 posted_ts=time.time(), target="deal", permalink="https://x.com/bob/status/2")
+    with mock.patch("requests.post", side_effect=lambda url, **kw: posts.append(kw["json"]["content"]) or R()):
+        DiscordNotifier("https://hook", translate_lang="fr").send([en])
+        DiscordNotifier("https://hook", translate_lang="fr").send([zh])
+    assert "https://fixupx.com/alice/status/1" in posts[0]
+    assert "/fr" not in posts[0].split("fixupx.com/alice/status/1")[-1][:4]
+    assert "https://fixupx.com/bob/status/2/fr" in posts[1]
+
+
 def test_deal_freshness_override():
     old_deal = Finding("https://old.reddit.com/r/GoogleFi/comments/x", "deals",
                        "price error", posted_ts=time.time() - 1800, target="deal")

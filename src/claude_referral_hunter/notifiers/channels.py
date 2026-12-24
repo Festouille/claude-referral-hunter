@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -205,18 +206,45 @@ class OpenWANotifier:
                     logger.error("openwa → %s: HTTP %s %s", chat, resp.status_code, resp.text[:200])
 
 
+_X_HOST_RE = re.compile(r"https?://(?:www\.)?(?:x\.com|twitter\.com)")
+# CJK (Chinese/Japanese) — these communities break glitch deals first, but the
+# tweets need translating: fixupx serves a translated embed with a lang suffix.
+_CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿]")
+
+
 class DiscordNotifier:
     """Discord webhook. With ``targets`` set, only those findings are sent —
-    point one webhook per channel: #claude, #nitro, #canva, #perplexity."""
+    point one webhook per channel: #claude, #nitro, #canva, #perplexity.
+
+    X/Twitter links are rewritten to fixupx.com so Discord shows the tweet as
+    a rich embed; CJK tweets get a ``/<translate_lang>`` suffix (default fr)
+    so the embed is auto-translated.
+    """
 
     name = "discord"
 
     def __init__(self, webhook_url: str, tz_offset_hours: float = 0,
-                 targets: Optional[set] = None) -> None:
+                 targets: Optional[set] = None, translate_lang: str = "fr") -> None:
         self.url, self.tz = webhook_url, tz_offset_hours
         self.targets = set(targets) if targets else None
+        self.translate_lang = translate_lang.strip("/")
         if self.targets:
             self.name = f"discord:{','.join(sorted(self.targets))}"
+
+    def _fixup(self, findings: Sequence[Finding]) -> list[Finding]:
+        import dataclasses
+
+        out = []
+        for f in findings:
+            url = _X_HOST_RE.sub("https://fixupx.com", f.url or "")
+            permalink = _X_HOST_RE.sub("https://fixupx.com", f.permalink or "")
+            if _CJK_RE.search(f.context or ""):
+                if "fixupx.com" in url:
+                    url += f"/{self.translate_lang}"
+                if "fixupx.com" in permalink:
+                    permalink += f"/{self.translate_lang}"
+            out.append(dataclasses.replace(f, url=url, permalink=permalink))
+        return out
 
     def send(self, findings: Sequence[Finding]) -> None:
         if self.targets is not None:
@@ -224,6 +252,7 @@ class DiscordNotifier:
                         if (getattr(f, "target", "") or "claude") in self.targets]
             if not findings:
                 return
+        findings = self._fixup(findings)
         for part in split_text(render(findings, "markdown", tz_offset_hours=self.tz), 1900):
             resp = _post(self.url, json={"content": part, "allowed_mentions": {"parse": []}})
             if resp.status_code >= 400:

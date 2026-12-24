@@ -131,8 +131,12 @@ def lemmy(instance: str = "lemmy.world", queries: Iterable[str] = ("claude refer
     return out
 
 
-def telegram_public(channels: Iterable[str] = ("claudeai",)) -> list[Finding]:
-    """Public channel web previews (https://t.me/s/<channel>), no account needed."""
+def telegram_public(channels: Iterable[str] = ("Real_bin", "omop_channel", "claudegiveaway")) -> list[Finding]:
+    """Public channel web previews (https://t.me/s/<channel>), no account needed.
+
+    These channels rebroadcast Claude guest passes. Watching the public preview
+    does not need a Telegram login and is not subject to X rate limits.
+    """
     out: list[Finding] = []
     for ch in channels:
         resp = http.get(f"https://t.me/s/{ch}")
@@ -277,6 +281,12 @@ DEAL_KEYWORDS = (
     "price error", "pricing error", "price glitch", "glitch deal", "misprice",
     "erreur de prix", "erreur prix", "bon plan", "promo", "gratuit",
     "0.10", "10cts", "giveaway", "offert", "for free", "free week",
+    # Chinese deal-hunting communities break glitches first:
+    "价格错误",   # price error
+    "漏洞价",     # glitch price
+    "薅羊毛",     # "pulling wool" = snagging freebies/deals
+    "羊毛",       # freebie (short form)
+    "免费",       # free
 )
 
 
@@ -288,6 +298,8 @@ def deals(subs: Iterable[str] = ("GoogleFi", "GoogleOne", "google"),
     post itself — for a deal, the post IS the thing to open."""
     feeds = [f"https://old.reddit.com/r/{s}/new/.rss?limit=50" for s in subs]
     feeds += [f"https://old.reddit.com/search.rss?q={quote(q)}&sort=new&limit=50" for q in queries]
+    # Chinese forums where glitch deals surface early (RSS 2.0, not Atom)
+    cn_feeds = ["https://www.nodeloc.com/latest.rss", "https://linux.do/latest.rss"]
 
     ns = {"a": "http://www.w3.org/2005/Atom"}
     browser_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -319,6 +331,25 @@ def deals(subs: Iterable[str] = ("GoogleFi", "GoogleOne", "google"),
                                posted_ts=parse_ts(entry.findtext("a:published", default="", namespaces=ns)
                                                   or entry.findtext("a:updated", default="", namespaces=ns)),
                                target="deal"))
+
+    for feed in cn_feeds:
+        resp = http.get(feed, headers=browser_ua)
+        if not resp:
+            continue
+        try:
+            root = ET.fromstring(resp.content)
+        except ET.ParseError:
+            continue
+        for item in root.iter("item"):
+            title = item.findtext("title", default="")
+            desc = item.findtext("description", default="")
+            blob = f"{title}\n{desc}".lower()
+            if not any(k in blob for k in DEAL_KEYWORDS):
+                continue
+            link = item.findtext("link", default="")
+            if link:
+                out.append(Finding(link, "deals", title[:200],
+                                   posted_ts=parse_ts(item.findtext("pubDate")), target="deal"))
     return out
 
 
@@ -333,6 +364,6 @@ PUBLIC_SOURCES = {
     "lobsters": (lobsters, 300),
     "mastodon": (mastodon, 120),
     "lemmy": (lemmy, 300),
-    "telegram_public": (telegram_public, 60),
+    "telegram_public": (telegram_public, 15),
     "fourchan": (fourchan, 300),
 }

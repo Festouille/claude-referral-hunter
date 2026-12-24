@@ -57,6 +57,48 @@ def test_x_backoff_on_404_and_rate_limit():
     assert x.fetch() == []  # held, no call
 
 
+def test_x_budget_uses_headers_and_paces_lanes():
+    b = cred.XBudget(window=900, default_limit=50, more_share=0.25, min_period={"x": 10, "more": 10})
+    now = 1_000_000.0
+    assert b.take("x", now) is True
+    b.observe({"x-rate-limit-limit": "50", "x-rate-limit-remaining": "49",
+               "x-rate-limit-reset": str(now + 900)}, now=now)
+    snap = b.snapshot(now)
+    assert (snap["limit"], snap["remaining"], snap["next"]["x"]) == (50, 49, now + 24)
+    assert b.take("x", now + 5) is False          # paced inside the window
+    assert b.take("x", now + 24) is True          # 900 / (50 * 0.75) = 24 s
+    assert b.take("more", now + 24) is False      # secondary lane waits 72 s
+    assert b.take("more", now + 72) is True       # 900 / (50 * 0.25) = 72 s
+    assert b.take("more", now + 73) is False
+
+
+def test_x_budget_caps_secondary_share_and_blocks_on_zero():
+    b = cred.XBudget(window=1000, default_limit=10, more_share=0.25, min_period={"more": 0})
+    now = 2_000_000.0
+    b.observe({"x-rate-limit-limit": "10", "x-rate-limit-remaining": "9",
+               "x-rate-limit-reset": str(now + 2000)}, now=now)
+    assert b.take("more", now + 399) is False
+    assert b.take("more", now + 400) is True       # allowance = int(10 * 0.25) = 2
+    assert b.take("more", now + 800) is True
+    assert b.take("more", now + 1200) is False     # secondary share exhausted in this window
+    assert b.take("x", now + 1200) is True         # fast lane still has budget
+    # Check rollover once the reset time has passed
+    b2 = cred.XBudget(window=1000, default_limit=10, more_share=0.25, min_period={"x": 0})
+    b2.observe({"x-rate-limit-limit": "10", "x-rate-limit-remaining": "0",
+                "x-rate-limit-reset": str(now + 100)}, now=now)
+    assert b2.take("x", now + 50) is False
+    assert b2.take("x", now + 267) is True         # new window, stretched slot passed
+
+
+def test_x_search_spends_budget_before_calling_x():
+    b = cred.XBudget(window=900, default_limit=50, more_share=0.25, min_period={"x": 10, "more": 10})
+    x = cred.XSearch("/nonexistent.json", ["q"], lane="x", budget=b)
+    with mock.patch.object(cred.RUNNER, "run", return_value=[]) as run:
+        assert x.fetch() == []
+        assert x.fetch() == []                     # second call is paced, no request
+    assert run.call_count == 1
+
+
 def test_hackernews_parses_hits():
     resp = mock.MagicMock()
     resp.json.return_value = {"hits": [{"comment_text": "mine https://claude.ai/referral/HN1", "created_at_i": 1791800000,
@@ -79,7 +121,7 @@ def test_build_sources_and_notifiers_from_env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRH_INTERVAL_HACKERNEWS", "45")
     (tmp_path / "x_cookies.json").write_text(json.dumps({"auth_token": "a", "ct0": "b"}))
     srcs = {src.name: src for src in build_sources(s)}
-    assert set(srcs) == {"hackernews", "x", "reddit"}  # reddit_rss replaced by OAuth
+    assert set(srcs) == {"hackernews", "x", "x_more", "reddit"}  # reddit_rss replaced by OAuth
     assert srcs["hackernews"].interval == 45
 
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")

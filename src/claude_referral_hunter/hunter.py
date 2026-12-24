@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import ALL_COMPLETED, FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Callable, Iterable, Optional, Sequence
 
 from .models import Finding
@@ -66,18 +66,22 @@ class Hunter:
         now = time.time() if now is None else now
         return [s for s in self.sources if now - self._last_fetch.get(s.name, 0.0) >= s.interval]
 
-    def _fetch(self, sources: Iterable[Source]) -> dict[str, list[Finding] | Exception]:
+    def _submit(self, sources: Iterable[Source]) -> None:
         for src in sources:
             if src.name in self._inflight:
                 continue  # still running (or finished, unread) from an earlier cycle
             self._inflight[src.name] = self._pool.submit(lambda s=src: list(s.fetch()))
+
+    def _harvest(self, timeout: float, *, first: bool = False) -> dict[str, list[Finding] | Exception]:
         waiting = {fut: name for name, fut in self._inflight.items()}
         if waiting:
-            wait(waiting, timeout=self.cycle_timeout)
+            wait(waiting, timeout=timeout, return_when=FIRST_COMPLETED if first else ALL_COMPLETED)
         results: dict[str, list[Finding] | Exception] = {}
-        for fut, name in waiting.items():
+        for fut, name in list(waiting.items()):
             if not fut.done():
-                logger.warning("source %s still running after %ds — continuing next cycle", name, self.cycle_timeout)
+                if not first:
+                    logger.warning("source %s still running after %ds — continuing next cycle",
+                                   name, timeout)
                 continue
             del self._inflight[name]
             try:
@@ -85,6 +89,10 @@ class Hunter:
             except Exception as exc:  # a source's own bug must not stop the loop
                 results[name] = exc
         return results
+
+    def _fetch(self, sources: Iterable[Source]) -> dict[str, list[Finding] | Exception]:
+        self._submit(sources)
+        return self._harvest(self.cycle_timeout)
 
     # ── one cycle ────────────────────────────────────────────────────────
     def scan(self, *, notify: bool = True, require_fresh: bool = True,
@@ -94,8 +102,11 @@ class Hunter:
         ``notify=False, require_fresh=False`` is the warm-up: everything already
         out there is recorded as seen so a fresh start does not spam.
         """
-        now = time.time()
         results = self._fetch(self.sources if sources is None else sources)
+        return self._ingest(results, notify=notify, require_fresh=require_fresh)
+
+    def _ingest(self, results: dict, *, notify: bool, require_fresh: bool) -> list[Finding]:
+        now = time.time()
         fresh: list[Finding] = []
         stale = 0
         for name, res in results.items():
@@ -157,13 +168,19 @@ class Hunter:
             cycle += 1
             due = self.due()
             if due:
-                try:
-                    found = self.scan(sources=due)
-                    logger.info("[cycle %d] %s → %d fresh", cycle, ",".join(s.name for s in due), len(found))
-                except Exception as exc:
-                    logger.exception("cycle %d failed: %s", cycle, exc)
+                self._submit(due)
+            # Deliver as soon as ANY source finishes — don't wait for the slow ones.
+            try:
+                results = self._harvest(self.tick, first=True)
+                if results:
+                    found = self._ingest(results, notify=True, require_fresh=True)
+                    logger.info("[cycle %d] %s → %d fresh", cycle,
+                                ",".join(results), len(found))
+            except Exception as exc:
+                logger.exception("cycle %d failed: %s", cycle, exc)
             self._heartbeat()
-            self._stop.wait(self.tick)
+            if not self._inflight:
+                self._stop.wait(self.tick)
 
     def _heartbeat(self) -> None:
         """Periodic "still alive" text through notifiers that support send_text."""
