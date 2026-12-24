@@ -130,7 +130,9 @@ def build_sources(s: Settings) -> list[Source]:
                              qid=env("X_SEARCH_QID"),
                              features_json=env("X_SEARCH_FEATURES"), timeout=env_float("X_TIMEOUT", 20),
                              deal_keywords=deal_kw, lane="more", budget=budget)
-            x_more.backoff = x.backoff  # one 429 pauses both lanes
+            # Keep separate 404 holds: a failed extra query must not freeze
+            # the Claude fast lane. Rate limits still share XBudget.
+
             sources.append(Source("x_more", x_more.fetch, more_interval))
 
     if reddit_oauth:

@@ -436,7 +436,7 @@ class XSearch:
                             logger.warning("X SearchTimeline query id rotated %s → %s", self.qid, fresh)
                             self.qid = fresh
                             return []  # next cycle retries with the new id
-                    self.backoff.hold(1800, "SearchTimeline query id expired (404) — set X_SEARCH_QID (see README)")
+                    self.backoff.hold(60, "SearchTimeline 404 — retrying shortly")
                 elif name == "BadRequest":
                     self.backoff.hold(1800, f"400 from X (feature flags changed? set X_SEARCH_FEATURES) {exc}"[:200])
                 elif name in ("Unauthorized", "Forbidden", "AccountSuspended", "AccountLocked"):
