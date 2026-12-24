@@ -119,14 +119,18 @@ def test_extract_multiple_targets():
             "perp: https://perplexity.ai/pro?referral_code=ZZ99 "
             "gpt: https://chatgpt.com/rf/43FXWR6X "
             "grok: https://grok.com/refer/bot?code=2YXS3T3HMHC4 "
-            "gemini: g.co/g1referral/GLRWJTDM")
+            "gemini: g.co/g1referral/GLRWJTDM "
+            "bare-gpt: chatgpt.com/rf/BARECODE1 "
+            "bare-grok: grok.com/refer/bot?code=BAREGROK1")
     links = extract_links(text)
-    assert len(links) == 7
+    assert len(links) == 9
     by_target = {Finding(u, "t").target for u in links}
     assert by_target == {"claude", "nitro", "canva", "perplexity", "chatgpt", "grok", "gemini"}
     assert Finding("https://chatgpt.com/rf/43FXWR6X", "t").code == "43FXWR6X"
     assert Finding("https://grok.com/refer/bot?code=2YXS3T3HMHC4", "t").code == "2YXS3T3HMHC4"
     assert Finding("https://g.co/g1referral/GLRWJTDM", "t").code == "GLRWJTDM"
+    assert Finding("https://chatgpt.com/rf/BARECODE1", "t").target == "chatgpt"
+    assert Finding("https://grok.com/refer/bot?code=BAREGROK1", "t").target == "grok"
     assert Finding("https://discord.gift/xYz123Ab", "t").code == "xYz123Ab"
     assert Finding("https://discord.gift/xYz123Ab?s=x", "t").key == \
         Finding("https://discord.gift/xYz123Ab", "t").key

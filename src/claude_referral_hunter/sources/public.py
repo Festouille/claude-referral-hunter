@@ -21,7 +21,9 @@ def _relevant(text: str) -> bool:
     return any(k in low for k in KEYWORDS)
 
 
-def hackernews(queries: Iterable[str] = ("claude.ai/referral", "claude referral", "claude pro trial")) -> list[Finding]:
+def hackernews(queries: Iterable[str] = (
+        "claude.ai/referral", "claude referral", "claude pro trial",
+        "chatgpt.com/rf", "g.co/g1referral", "grok.com/refer")) -> list[Finding]:
     out: list[Finding] = []
     for q in queries:
         resp = http.get(
@@ -65,7 +67,8 @@ def reddit_rss(subs: Iterable[str] = ("ClaudeAI", "ClaudeCode", "claude", "Anthr
     return out
 
 
-def github(queries: Iterable[str] = ("claude.ai/referral",)) -> list[Finding]:
+def github(queries: Iterable[str] = (
+        "claude.ai/referral", "chatgpt.com/rf", "g.co/g1referral", "discord.gift")) -> list[Finding]:
     out: list[Finding] = []
     for q in queries:
         resp = http.get(
@@ -102,7 +105,8 @@ def lobsters() -> list[Finding]:
     return out
 
 
-def mastodon(instance: str = "mastodon.social", queries: Iterable[str] = ("claude referral", "claude.ai/referral")) -> list[Finding]:
+def mastodon(instance: str = "mastodon.social", queries: Iterable[str] = (
+        "claude referral", "claude.ai/referral", "g.co/g1referral", "chatgpt.com/rf")) -> list[Finding]:
     out: list[Finding] = []
     for q in queries:
         resp = http.get(f"https://{instance}/api/v2/search?q={quote(q)}&resolve=false&limit=20&type=statuses")
@@ -117,7 +121,8 @@ def mastodon(instance: str = "mastodon.social", queries: Iterable[str] = ("claud
     return out
 
 
-def lemmy(instance: str = "lemmy.world", queries: Iterable[str] = ("claude referral",)) -> list[Finding]:
+def lemmy(instance: str = "lemmy.world", queries: Iterable[str] = (
+        "claude referral", "g.co/g1referral", "chatgpt.com/rf")) -> list[Finding]:
     out: list[Finding] = []
     for q in queries:
         resp = http.get(f"https://{instance}/api/v3/search?q={quote(q)}&type_=Posts&sort=New&limit=20")
@@ -132,11 +137,13 @@ def lemmy(instance: str = "lemmy.world", queries: Iterable[str] = ("claude refer
     return out
 
 
-def telegram_public(channels: Iterable[str] = ("Real_bin", "omop_channel", "claudegiveaway")) -> list[Finding]:
+def telegram_public(channels: Iterable[str] = (
+        "Real_bin", "omop_channel", "claudegiveaway", "linux_do_channel")) -> list[Finding]:
     """Public channel web previews (https://t.me/s/<channel>), no account needed.
 
-    These channels rebroadcast Claude guest passes. Watching the public preview
-    does not need a Telegram login and is not subject to X rate limits.
+    These channels rebroadcast Claude guest passes and other shared invite
+    links. Watching the public preview does not need a Telegram login and is
+    not subject to X rate limits.
     """
     out: list[Finding] = []
     for ch in channels:

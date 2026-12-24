@@ -41,7 +41,12 @@ TARGETS: dict[str, tuple[re.Pattern, str]] = {
     # creates findings pointing at the post itself. Regex never matches.
     "deal": (re.compile(r"(?!)"), "Bon plan / deal"),
 }
-_BARE_GEMINI_RE = re.compile(r"(?<![\w./])g\.co/g1referral/[A-Za-z0-9_\-]+", re.IGNORECASE)
+_BARE_URL_RE = {
+    "gemini": re.compile(r"(?<![\w./])g\.co/g1referral/[A-Za-z0-9_\-]+", re.IGNORECASE),
+    "chatgpt": re.compile(
+        r"(?<![\w./])(?:chatgpt\.com|chat\.openai\.com)/rf/[A-Za-z0-9_\-]+", re.IGNORECASE),
+    "grok": re.compile(r"(?<![\w./])grok\.com/refer(?:/bot)?\?code=[A-Za-z0-9_\-]+", re.IGNORECASE),
+}
 _URL_RE = {
     name: re.compile(r"https?://(?:www\.)?" + pattern.pattern, re.IGNORECASE)
     for name, (pattern, _label) in TARGETS.items()
@@ -64,7 +69,8 @@ def target_of(url: str) -> str:
     for name in _enabled:
         if _URL_RE[name].search(url or ""):
             return name
-        if name == "gemini" and _BARE_GEMINI_RE.search(url or ""):
+        bare = _BARE_URL_RE.get(name)
+        if bare and bare.search(url or ""):
             return name
     return "claude"
 
@@ -88,8 +94,10 @@ def extract_links(text: str) -> list[str]:
             if url not in seen:
                 seen.add(url)
                 out.append(url)
-    if "gemini" in _enabled:
-        for match in _BARE_GEMINI_RE.finditer(text or ""):
+    for name, bare in _BARE_URL_RE.items():
+        if name not in _enabled:
+            continue
+        for match in bare.finditer(text or ""):
             url = "https://" + match.group(0).rstrip(").,;!?\"'")
             if url not in seen:
                 seen.add(url)
