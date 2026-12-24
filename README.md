@@ -143,11 +143,11 @@ Choose the anonymous sources with `CRH_SOURCES=hackernews,github,...`. Override 
 
 ## Cloud mode (GitHub Actions, free)
 
-[`.github/workflows/hunt.yml`](.github/workflows/hunt.yml) runs one scan every 15 minutes on GitHub's runners — your PC can be off.
+[`.github/workflows/hunt.yml`](.github/workflows/hunt.yml) runs one scan every 5 minutes on GitHub's runners — your PC can be off.
 
 1. Push this repo to your own GitHub account (public repo = free minutes).
-2. Settings → Secrets → Actions: add `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_IDS` (or `DISCORD_WEBHOOK_URL`, …).
-3. Actions → *Claude referral hunter* → enable, then *Run workflow* with **test_notify** to verify delivery.
+2. Settings → Secrets → Actions: add `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_IDS` (or `DISCORD_WEBHOOK_URL`, …). Optional: `X_COOKIES_JSON` so the cloud scan can search X, and the per-channel Discord webhooks.
+3. Actions → *Claude referral hunter* → enable. The `schedule` trigger then starts runs on its own.
 
 The dedup state is committed back to the repo after each run, so nothing is sent twice. GitHub's scheduler can be delayed under load — for a tighter cadence, point an external timer (e.g. cron-job.org) at the workflow's `workflow_dispatch` endpoint.
 

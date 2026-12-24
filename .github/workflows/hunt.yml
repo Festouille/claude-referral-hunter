@@ -1,21 +1,22 @@
-# Cloud mode: hunt from GitHub Actions so your PC can stay off.
+# Cloud mode: hunt from GitHub Actions so the PC can stay off.
 #
 # Setup:
 #   1. Push this repo to your own GitHub account (public repo = free minutes).
-#   2. Settings → Secrets and variables → Actions, add your notifier secrets
-#      (e.g. TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS, DISCORD_WEBHOOK_URL).
-#   3. Actions → Claude referral hunter → Enable workflow → Run workflow once.
+#   2. Settings → Secrets and variables → Actions, add notifier secrets
+#      (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS, DISCORD_WEBHOOK_URL, plus the
+#      optional per-channel Discord webhooks and X_COOKIES_JSON).
+#   3. Actions → Claude referral hunter → Enable workflow.
 #
-# GitHub's scheduler can delay or skip runs under load; for a tighter cadence
-# point an external timer (e.g. cron-job.org) at this workflow's
-# workflow_dispatch endpoint every 5 minutes. The dedup state is committed
-# back to the repo after each run, so nothing is sent twice.
+# GitHub's scheduler can delay or skip runs under load. The shortest official
+# interval is 5 minutes. The dedup state is committed back to the repo after
+# each run, so nothing is sent twice.
 
 name: Claude referral hunter
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Every 5 minutes, off the top of the hour.
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
   workflow_dispatch:
     inputs:
       test_notify:
@@ -41,42 +42,58 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install -e ".[validate]"
+        run: |
+          pip install -e ".[validate]"
+          pip install -r requirements-x.txt
 
-      - name: Restore dedup state
+      - name: Restore runtime state
+        env:
+          X_COOKIES_JSON: ${{ secrets.X_COOKIES_JSON }}
         run: |
           git config user.name "referral-hunter-bot"
           git config user.email "referral-hunter-bot@users.noreply.github.com"
           mkdir -p state
           git show HEAD:state/seen.json > state/seen.json 2>/dev/null || true
+          if [ -n "$X_COOKIES_JSON" ]; then
+            printf '%s' "$X_COOKIES_JSON" > state/x_cookies.json
+          fi
 
       - name: Test notification
-        if: inputs.test_notify
+        if: ${{ inputs.test_notify }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL_NITRO: ${{ secrets.DISCORD_WEBHOOK_URL_NITRO }}
+          DISCORD_WEBHOOK_URL_CANVA: ${{ secrets.DISCORD_WEBHOOK_URL_CANVA }}
+          DISCORD_WEBHOOK_URL_PERPLEXITY: ${{ secrets.DISCORD_WEBHOOK_URL_PERPLEXITY }}
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           CRH_CONSOLE: "0"
         run: claude-referral-hunter test-notify
 
       - name: Hunt (one scan)
-        if: '!inputs.test_notify'
+        if: ${{ !inputs.test_notify }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL_NITRO: ${{ secrets.DISCORD_WEBHOOK_URL_NITRO }}
+          DISCORD_WEBHOOK_URL_CANVA: ${{ secrets.DISCORD_WEBHOOK_URL_CANVA }}
+          DISCORD_WEBHOOK_URL_PERPLEXITY: ${{ secrets.DISCORD_WEBHOOK_URL_PERPLEXITY }}
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          CRH_SOURCES: hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,reddit_fast,directories
-          CRH_FRESH_SEC: "1200" # one run covers the gap between runs
+          CRH_TARGETS: claude,nitro,canva,perplexity,deal
+          CRH_SOURCES: hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,reddit_fast,directories,deals
+          CRH_FRESH_SEC: "1800" # covers GitHub schedule delays between runs
+          CRH_FRESH_SEC_DEAL: "3600"
+          CRH_TRANSLATE_LANG: fr
           CRH_CONSOLE: "0"
           CRH_VALIDATE: "1"
         run: claude-referral-hunter once --notify
 
       - name: Persist dedup state
-        if: '!inputs.test_notify'
+        if: ${{ !inputs.test_notify }}
         run: |
           if git diff --quiet -- state/seen.json 2>/dev/null; then
             echo "no new links"
