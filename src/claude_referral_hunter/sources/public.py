@@ -195,8 +195,12 @@ def reddit_fast(subs: Iterable[str] = ("ClaudeCode", "ClaudeAI", "Anthropic", "c
     # old.reddit.com 403s anything that doesn't look exactly like a browser
     browser_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
+    import time as _time
+
     out: list[Finding] = []
-    for feed in feeds:
+    for i, feed in enumerate(feeds):
+        if i:
+            _time.sleep(1.2)  # 10 feeds back-to-back is what earns the 429
         resp = http.get(feed, headers=browser_ua)
         if not resp:
             continue
@@ -269,7 +273,7 @@ def directories() -> list[Finding]:
 PUBLIC_SOURCES = {
     "hackernews": (hackernews, 30),
     "reddit_rss": (reddit_rss, 120),
-    "reddit_fast": (reddit_fast, 15),
+    "reddit_fast": (reddit_fast, 30),
     "directories": (directories, 120),
     "github": (github, 180),
     "lobsters": (lobsters, 300),
