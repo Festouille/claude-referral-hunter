@@ -12,7 +12,9 @@ from typing import Optional
 
 from .hunter import Hunter
 from .notifiers.channels import (
+    BrowserOpener,
     ConsoleNotifier,
+    DesktopNotifier,
     DiscordNotifier,
     OpenWANotifier,
     TelegramBotNotifier,
@@ -24,7 +26,8 @@ from .sources.credentialed import RedditOAuth, TelegramRelay, ThreadsSearch, XSe
 from .sources.public import PUBLIC_SOURCES
 from .store import SeenStore
 
-DEFAULT_PUBLIC = "hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,reddit_rss"
+DEFAULT_PUBLIC = ("hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,"
+                  "reddit_fast,directories")
 
 
 def env(name: str, default: str = "") -> str:
@@ -85,7 +88,7 @@ def build_sources(s: Settings) -> list[Source]:
     for name in s.public_sources:
         if name not in PUBLIC_SOURCES:
             raise ValueError(f"unknown source {name!r} in CRH_SOURCES (known: {', '.join(PUBLIC_SOURCES)})")
-        if name == "reddit_rss" and reddit_oauth:
+        if name in ("reddit_rss", "reddit_fast") and reddit_oauth:
             continue  # the OAuth source replaces the 429-prone RSS feeds
         fn, interval = PUBLIC_SOURCES[name]
         sources.append(Source(name, fn, _interval(name, interval)))
@@ -121,7 +124,8 @@ def build_notifiers(s: Settings) -> list:
     if s.console:
         out.append(ConsoleNotifier(tz))
     if env("TELEGRAM_BOT_TOKEN") and env_list("TELEGRAM_CHAT_IDS"):
-        out.append(TelegramBotNotifier(env("TELEGRAM_BOT_TOKEN"), env_list("TELEGRAM_CHAT_IDS"), tz))
+        out.append(TelegramBotNotifier(env("TELEGRAM_BOT_TOKEN"), env_list("TELEGRAM_CHAT_IDS"), tz,
+                                       validate=env_bool("CRH_VALIDATE", False)))
     if env("WHATSAPP_CLOUD_TOKEN") and env("WHATSAPP_CLOUD_PHONE_NUMBER_ID") and env_list("WHATSAPP_CLOUD_TO"):
         out.append(WhatsAppCloudNotifier(
             env("WHATSAPP_CLOUD_TOKEN"), env("WHATSAPP_CLOUD_PHONE_NUMBER_ID"), env_list("WHATSAPP_CLOUD_TO"),
@@ -135,11 +139,19 @@ def build_notifiers(s: Settings) -> list:
         out.append(DiscordNotifier(env("DISCORD_WEBHOOK_URL"), tz))
     if env("WEBHOOK_URL"):
         out.append(WebhookNotifier(env("WEBHOOK_URL"), env("WEBHOOK_SECRET"), tz))
+    if env_bool("CRH_DESKTOP", False):
+        out.append(DesktopNotifier(sound=env_bool("CRH_DESKTOP_SOUND", True)))
+    if env_bool("CRH_AUTO_OPEN", False):
+        out.append(BrowserOpener(validate=env_bool("CRH_VALIDATE", False),
+                                 max_per_batch=int(env_float("CRH_AUTO_OPEN_MAX", 3))))
     return out
 
 
 def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] = None) -> Hunter:
     s = s or Settings.from_env()
+    if env_bool("CRH_VALIDATE", False):
+        from . import validator
+        validator.configure(env("CRH_PROXY"), env("CRH_PROXIES_FILE", s.path("proxies.txt")))
     return Hunter(
         build_sources(s),
         build_notifiers(s) + list(extra_notifiers or []),
@@ -149,4 +161,6 @@ def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] =
         workers=s.workers,
         cycle_timeout=s.cycle_timeout,
         tick=s.tick,
+        filter_claimed=env_bool("CRH_FILTER_CLAIMED", True),
+        heartbeat_hours=env_float("CRH_HEARTBEAT_HOURS", 0),
     )

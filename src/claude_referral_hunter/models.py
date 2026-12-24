@@ -17,6 +17,13 @@ REFERRAL_RE = re.compile(
 )
 _CODE_RE = re.compile(r"claude\.(ai|com)/(referral|r|invite)/([A-Za-z0-9_\-]+)", re.IGNORECASE)
 
+# Post text that tells you the pass is already gone — don't notify for these.
+CLAIMED_RE = re.compile(
+    r"\b(claimed|redeemed|expired|gone already|already (?:gone|taken|used|claimed)|"
+    r"no longer (?:valid|available)|all (?:passes|codes) (?:are )?(?:gone|taken|used))\b",
+    re.IGNORECASE,
+)
+
 
 def extract_links(text: str) -> list[str]:
     """Unique referral URLs in ``text`` (query strings such as ?s=android dropped)."""
@@ -109,6 +116,10 @@ class Finding:
         if age is None:
             return allow_undated
         return -60 <= age <= max_age_sec  # small negative tolerance for clock skew
+
+    def looks_claimed(self) -> bool:
+        """The surrounding text already says the pass is gone."""
+        return bool(CLAIMED_RE.search(self.context or ""))
 
     def to_dict(self) -> dict:
         return {

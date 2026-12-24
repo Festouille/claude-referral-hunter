@@ -1,7 +1,9 @@
 from .base import Notifier, render, split_text
 from .channels import (
+    BrowserOpener,
     CallbackNotifier,
     ConsoleNotifier,
+    DesktopNotifier,
     DiscordNotifier,
     OpenWANotifier,
     TelegramBotNotifier,
@@ -11,6 +13,7 @@ from .channels import (
 
 __all__ = [
     "Notifier", "render", "split_text",
-    "CallbackNotifier", "ConsoleNotifier", "DiscordNotifier", "OpenWANotifier",
-    "TelegramBotNotifier", "WebhookNotifier", "WhatsAppCloudNotifier",
+    "BrowserOpener", "CallbackNotifier", "ConsoleNotifier", "DesktopNotifier",
+    "DiscordNotifier", "OpenWANotifier", "TelegramBotNotifier", "WebhookNotifier",
+    "WhatsAppCloudNotifier",
 ]

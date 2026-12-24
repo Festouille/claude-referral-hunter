@@ -10,6 +10,11 @@ from urllib.parse import urlsplit
 
 import requests
 
+try:  # Chrome TLS fingerprint — gets past Cloudflare/Reddit bot blocks
+    from curl_cffi import requests as cffi_requests
+except ImportError:  # pragma: no cover - optional dependency
+    cffi_requests = None
+
 logger = logging.getLogger("claude_referral_hunter")
 
 USER_AGENT = (
@@ -42,11 +47,19 @@ def clear_error() -> None:
 
 
 def get(url: str, *, headers: Optional[dict] = None, **kw) -> Optional[requests.Response]:
-    """GET returning the response on HTTP 200, else None (never raises)."""
+    """GET returning the response on HTTP 200, else None (never raises).
+
+    Uses curl_cffi (Chrome impersonation) when installed — several sources
+    (Reddit, Linux.do) fingerprint TLS and 403 plain requests.
+    """
     hdrs = {"User-Agent": USER_AGENT, **(headers or {})}
     try:
-        resp = requests.get(url, headers=hdrs, timeout=kw.pop("timeout", TIMEOUT), **kw)
-    except requests.RequestException as exc:
+        if cffi_requests is not None:
+            resp = cffi_requests.get(url, headers=hdrs, impersonate="chrome",
+                                     timeout=kw.pop("timeout", TIMEOUT), **kw)
+        else:
+            resp = requests.get(url, headers=hdrs, timeout=kw.pop("timeout", TIMEOUT), **kw)
+    except Exception as exc:
         _warn(url, f"{type(exc).__name__}: {str(exc)[:160]}")
         return None
     if resp.status_code != 200:

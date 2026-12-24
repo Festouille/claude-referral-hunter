@@ -16,8 +16,14 @@ from claude_referral_hunter import (
 )
 from claude_referral_hunter.notifiers import split_text
 
-F = Finding("https://claude.ai/referral/NiO-2E2LMQ", "x", "free week of <Claude> & more",
-            posted_ts=time.time() - 12, author="@nbrempel", permalink="https://x.com/nbrempel/status/1")
+def _fresh_finding():
+    # built per call: a module-level timestamp goes stale while other tests run
+    return Finding("https://claude.ai/referral/NiO-2E2LMQ", "x", "free week of <Claude> & more",
+                   posted_ts=time.time() - 12, author="@nbrempel",
+                   permalink="https://x.com/nbrempel/status/1")
+
+
+F = _fresh_finding()
 
 
 class Resp:
@@ -26,11 +32,12 @@ class Resp:
 
 
 def test_render_styles_escape_and_format():
-    tg = render([F], "telegram_html")
+    f = _fresh_finding()
+    tg = render([f], "telegram_html")
     assert "<b>" in tg and "&lt;Claude&gt; &amp; more" in tg and "12s ago" in tg
-    wa = render([F], "whatsapp")
+    wa = render([f], "whatsapp")
     assert wa.startswith("*🎁 Claude referral link (fresh)*") and "_free week" in wa
-    assert "https://claude.ai/referral/NiO-2E2LMQ" in render([F], "plain")
+    assert "https://claude.ai/referral/NiO-2E2LMQ" in render([f], "plain")
 
 
 def test_split_text_respects_limit():

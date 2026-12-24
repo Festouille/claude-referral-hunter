@@ -36,6 +36,8 @@ class Hunter:
         workers: int = 6,
         cycle_timeout: float = 60,
         tick: float = 5,
+        filter_claimed: bool = True,
+        heartbeat_hours: float = 0,
         on_findings: Optional[Callable[[list[Finding]], None]] = None,
     ) -> None:
         if not sources:
@@ -48,10 +50,13 @@ class Hunter:
         self.allow_undated = allow_undated
         self.cycle_timeout = cycle_timeout
         self.tick = tick
+        self.filter_claimed = filter_claimed
+        self.heartbeat_hours = heartbeat_hours
         self.on_findings = on_findings
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="crh-fetch")
         self._inflight: dict[str, Future] = {}
         self._last_fetch: dict[str, float] = {}
+        self._last_heartbeat = time.time()
         self._stop = threading.Event()
 
     # ── scheduling ───────────────────────────────────────────────────────
@@ -98,6 +103,10 @@ class Hunter:
             self._last_fetch[name] = now
             for f in res:
                 if self.store.blocks(f) or any(f.key == g.key for g in fresh):
+                    continue
+                if self.filter_claimed and f.looks_claimed():
+                    logger.info("skipped %s — context says already claimed", f.code)
+                    self.store.mark(f, NOTIFIED if notify else SEEN)  # never re-notify
                     continue
                 if require_fresh and not f.is_fresh(self.fresh_max_age, self.allow_undated):
                     if not self.store.known(f):  # count/log each stale code once
@@ -149,7 +158,26 @@ class Hunter:
                     logger.info("[cycle %d] %s → %d fresh", cycle, ",".join(s.name for s in due), len(found))
                 except Exception as exc:
                     logger.exception("cycle %d failed: %s", cycle, exc)
+            self._heartbeat()
             self._stop.wait(self.tick)
+
+    def _heartbeat(self) -> None:
+        """Periodic "still alive" text through notifiers that support send_text."""
+        if self.heartbeat_hours <= 0:
+            return
+        if time.time() - self._last_heartbeat < self.heartbeat_hours * 3600:
+            return
+        self._last_heartbeat = time.time()
+        text = (f"💓 claude-referral-hunter still running — "
+                f"{len(self.sources)} sources, {len(self.store)} links seen so far.")
+        for notifier in self.notifiers:
+            send_text = getattr(notifier, "send_text", None)
+            if send_text is None:
+                continue
+            try:
+                send_text(text)
+            except Exception as exc:
+                logger.error("heartbeat via %s failed: %s", notifier.name, exc)
 
     def stop(self) -> None:
         self._stop.set()

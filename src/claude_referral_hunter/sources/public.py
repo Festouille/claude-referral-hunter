@@ -168,10 +168,100 @@ def fourchan(board: str = "g") -> list[Finding]:
     return out
 
 
+def reddit_fast(subs: Iterable[str] = ("ClaudeCode", "ClaudeAI", "Anthropic", "claude")) -> list[Finding]:
+    """old.reddit.com Atom feeds: new posts, new comments and a site-wide search.
+
+    Much faster than ``reddit_rss`` (comments included, short interval) and
+    old.reddit.com tolerates polling better than www. Still anonymous, so back
+    off (raise the interval) if you see HTTP 429 in the logs.
+    """
+    feeds: list[str] = []
+    for sub in subs:
+        feeds.append(f"https://old.reddit.com/r/{sub}/new/.rss?limit=50")
+        feeds.append(f"https://old.reddit.com/r/{sub}/comments/.rss?limit=50")
+    feeds.append("https://old.reddit.com/search.rss?q=claude.ai%2Freferral&sort=new&limit=50")
+    feeds.append("https://old.reddit.com/search.rss?q=%22guest+pass%22+claude&sort=new&limit=50")
+
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    # old.reddit.com 403s anything that doesn't look exactly like a browser
+    browser_ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
+    out: list[Finding] = []
+    for feed in feeds:
+        resp = http.get(feed, headers=browser_ua)
+        if not resp:
+            continue
+        try:
+            root = ET.fromstring(resp.content)
+        except ET.ParseError:
+            continue
+        for entry in root.findall("a:entry", ns):
+            title = entry.findtext("a:title", default="", namespaces=ns) or ""
+            content = entry.findtext("a:content", default="", namespaces=ns) or ""
+            ts = parse_ts(entry.findtext("a:published", default="", namespaces=ns)
+                          or entry.findtext("a:updated", default="", namespaces=ns))
+            link_el = entry.find("a:link", ns)
+            for link in extract_links(f"{title}\n{content}"):
+                out.append(Finding(link, "reddit_fast", title[:200], posted_ts=ts,
+                                   permalink=link_el.get("href", "") if link_el is not None else ""))
+    return out
+
+
+def _rss_feed(url: str, source: str) -> list[Finding]:
+    """Plain RSS 2.0 feed → findings (NodeLoc, Linux.do, …)."""
+    resp = http.get(url)
+    if not resp:
+        return []
+    try:
+        root = ET.fromstring(resp.content)
+    except ET.ParseError:
+        return []
+    out: list[Finding] = []
+    for item in root.iter("item"):
+        title = item.findtext("title", default="")
+        desc = item.findtext("description", default="")
+        for link in extract_links(f"{title}\n{desc}"):
+            out.append(Finding(link, source, title[:200], posted_ts=parse_ts(item.findtext("pubDate")),
+                               permalink=item.findtext("link", default="")))
+    return out
+
+
+def directories() -> list[Finding]:
+    """Guest-pass directories and forums where people post their links.
+
+    - claudecoworkcourse.com keeps a public directory of passes; entries marked
+      retired/claimed are skipped (struck-through or labelled).
+    - NodeLoc and Linux.do are forums with a steady stream of shared passes.
+    """
+    out: list[Finding] = []
+
+    resp = http.get("https://claudecoworkcourse.com/claude-guest-passes")
+    if resp:
+        soup = BeautifulSoup(resp.text, "html.parser")
+        page_ts = parse_ts(resp.headers.get("date"))
+        for el in soup.find_all(["s", "del", "strike"]):  # crossed-out = claimed
+            el.decompose()
+        for a in soup.find_all("a", href=True):
+            href = a["href"]
+            label = a.get_text(" ", strip=True).lower()
+            if any(word in label for word in ("retired", "claimed", "expired", "used")):
+                continue
+            for link in extract_links(href):
+                out.append(Finding(link, "directory", label[:200] or "guest pass directory",
+                                   posted_ts=page_ts,
+                                   permalink="https://claudecoworkcourse.com/claude-guest-passes"))
+
+    out.extend(_rss_feed("https://www.nodeloc.com/latest.rss", "nodeloc"))
+    out.extend(_rss_feed("https://linux.do/latest.rss", "linuxdo"))
+    return out
+
+
 # name → (fetcher, default interval seconds)
 PUBLIC_SOURCES = {
     "hackernews": (hackernews, 30),
     "reddit_rss": (reddit_rss, 120),
+    "reddit_fast": (reddit_fast, 15),
+    "directories": (directories, 120),
     "github": (github, 180),
     "lobsters": (lobsters, 300),
     "mastodon": (mastodon, 120),

@@ -7,6 +7,10 @@ import hashlib
 import hmac
 import json
 import logging
+import shutil
+import subprocess
+import sys
+import threading
 import time
 from typing import Callable, Optional, Sequence
 
@@ -46,23 +50,78 @@ class ConsoleNotifier:
 
 
 class TelegramBotNotifier:
-    """Telegram Bot API (create a bot with @BotFather). chat_ids: users, groups or @channels."""
+    """Telegram Bot API (create a bot with @BotFather). chat_ids: users, groups or @channels.
+
+    With ``validate=True`` each link is sent at once as "⏳ verifying…", checked
+    against Anthropic's referral status endpoint, and the same message is then
+    edited in place to ✅ claimable / ❌ claimed — you see links within a second
+    and never spam the chat with follow-up messages.
+    """
 
     name = "telegram"
 
     def __init__(self, token: str, chat_ids: Sequence[str], tz_offset_hours: float = 0,
-                 api_base: str = "https://api.telegram.org") -> None:
-        self.url = f"{api_base.rstrip('/')}/bot{token}/sendMessage"
+                 api_base: str = "https://api.telegram.org", validate: bool = False) -> None:
+        self.base = f"{api_base.rstrip('/')}/bot{token}"
         self.chat_ids, self.tz = list(chat_ids), tz_offset_hours
+        self.validate = validate
+
+    def _api(self, method: str, payload: dict) -> Optional[dict]:
+        resp = _post(f"{self.base}/{method}", json=payload)
+        if resp.status_code != 200:
+            logger.error("telegram %s → %s: HTTP %s %s", method, payload.get("chat_id"),
+                         resp.status_code, resp.text[:200])
+            return None
+        try:
+            return resp.json().get("result")
+        except (ValueError, AttributeError):
+            return None
+
+    def _send_verified(self, f: Finding) -> None:
+        from ..validator import check
+
+        age = f.age_sec()
+        age_txt = "just now" if age is None or age < 120 else f"{int(age // 60)} min ago"
+        head = (f"⚡ <b>Claude referral detected!</b>\n\n🔗 {f.url}\n"
+                f"📣 {f.source}{' · ' + f.author if f.author else ''} — <i>{age_txt}</i>\n")
+        if f.permalink:
+            head += f"↪ {f.permalink}\n"
+        for chat in self.chat_ids:
+            result = self._api("sendMessage", {"chat_id": chat, "text": head + "\nStatus: ⏳ verifying…",
+                                               "parse_mode": "HTML", "disable_web_page_preview": False})
+            valid = check(f.code)
+            if valid is True:
+                status = "Status: ✅ <b>VALID — claim now before it's gone!</b>"
+            elif valid is False:
+                status = "Status: ❌ already claimed / expired"
+            else:
+                status = "Status: ❓ could not verify (open it and see)"
+            text = head + "\n" + status
+            if result and result.get("message_id"):
+                self._api("editMessageText", {"chat_id": chat, "message_id": result["message_id"],
+                                              "text": text, "parse_mode": "HTML",
+                                              "disable_web_page_preview": False})
+            else:  # send succeeded nowhere? fall back to a plain send
+                if not result:
+                    self._api("sendMessage", {"chat_id": chat, "text": text, "parse_mode": "HTML",
+                                              "disable_web_page_preview": False})
 
     def send(self, findings: Sequence[Finding]) -> None:
+        if self.validate:
+            for f in findings:
+                self._send_verified(f)
+            return
         text = render(findings, "telegram_html", tz_offset_hours=self.tz)
         for chat in self.chat_ids:
             for part in split_text(text, 4000):
-                resp = _post(self.url, json={"chat_id": chat, "text": part, "parse_mode": "HTML",
-                                             "disable_web_page_preview": False})
-                if resp.status_code != 200:
-                    logger.error("telegram → %s: HTTP %s %s", chat, resp.status_code, resp.text[:200])
+                self._api("sendMessage", {"chat_id": chat, "text": part, "parse_mode": "HTML",
+                                          "disable_web_page_preview": False})
+
+    def send_text(self, text: str) -> None:
+        """Plain status message (used by the heartbeat)."""
+        for chat in self.chat_ids:
+            self._api("sendMessage", {"chat_id": chat, "text": text,
+                                      "disable_web_page_preview": True})
 
 
 class WhatsAppCloudNotifier:
@@ -148,6 +207,12 @@ class DiscordNotifier:
             if resp.status_code >= 400:
                 logger.error("discord: HTTP %s %s", resp.status_code, resp.text[:200])
 
+    def send_text(self, text: str) -> None:
+        """Plain status message (used by the heartbeat)."""
+        resp = _post(self.url, json={"content": text, "allowed_mentions": {"parse": []}})
+        if resp.status_code >= 400:
+            logger.error("discord: HTTP %s %s", resp.status_code, resp.text[:200])
+
 
 class WebhookNotifier:
     """POST JSON ``{"event": "referral.found", "findings": [...], "text": "..."}``.
@@ -190,3 +255,108 @@ class CallbackNotifier:
 
     def send(self, findings: Sequence[Finding]) -> None:
         self.func(findings)
+
+
+class BrowserOpener:
+    """Open fresh links in your default browser — the fastest possible "notification".
+
+    Passes are first-come-first-served and die in seconds, so for the hottest
+    leads nothing beats having the claim page already open. With
+    ``validate=True`` a link is checked against Anthropic's status endpoint
+    first and only opened when it is claimable (or the check is inconclusive).
+    """
+
+    name = "browser"
+
+    def __init__(self, validate: bool = False, max_per_batch: int = 3) -> None:
+        self.validate, self.max_per_batch = validate, max_per_batch
+
+    def send(self, findings: Sequence[Finding]) -> None:
+        import webbrowser
+
+        from ..validator import check
+
+        for f in list(findings)[: self.max_per_batch]:
+            if self.validate and check(f.code) is False:
+                logger.info("browser: %s already claimed — not opening", f.code)
+                continue
+            webbrowser.open(f.url)
+            time.sleep(0.5)  # let the browser keep up with a burst
+
+
+class DesktopNotifier:
+    """Native desktop alert: a notification popup plus an alarm sound.
+
+    Zero dependencies. Windows: PowerShell toast + winsound beeps.
+    macOS: osascript + afplay. Linux: notify-send + paplay/canberra-gtk-play.
+    Anything missing is skipped silently — the console log always remains.
+    """
+
+    name = "desktop"
+
+    def __init__(self, sound: bool = True) -> None:
+        self.sound = sound
+
+    # ── platform bits ────────────────────────────────────────────────────
+    @staticmethod
+    def _windows_toast(title: str, message: str) -> None:
+        import subprocess
+
+        safe_title = title.replace("'", "''")
+        safe_msg = message.replace("'", "''")[:180]
+        ps = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+            "ContentType = WindowsRuntime] | Out-Null; "
+            "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+            "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
+            "$x = $t.GetElementsByTagName('text'); "
+            f"$x.Item(0).AppendChild($t.CreateTextNode('{safe_title}')) | Out-Null; "
+            f"$x.Item(1).AppendChild($t.CreateTextNode('{safe_msg}')) | Out-Null; "
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($t); "
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+            "'claude-referral-hunter').Show($toast)"
+        )
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, timeout=15)
+
+    def _beep(self) -> None:
+        try:
+            if sys.platform == "win32":
+                import winsound
+
+                for _ in range(3):
+                    winsound.Beep(1175, 180)
+                    winsound.Beep(1568, 320)
+            elif sys.platform == "darwin":
+                subprocess.run(["afplay", "/System/Library/Sounds/Glass.aiff"],
+                               capture_output=True, timeout=5)
+            else:
+                for player in ("paplay", "canberra-gtk-play"):
+                    if shutil.which(player):
+                        subprocess.run([player, "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"]
+                                       if player == "paplay" else [player, "-i", "complete"],
+                                       capture_output=True, timeout=5)
+                        break
+        except Exception as exc:
+            logger.debug("desktop sound failed: %s", exc)
+
+    def _popup(self, title: str, message: str) -> None:
+        try:
+            if sys.platform == "win32":
+                self._windows_toast(title, message)
+            elif sys.platform == "darwin":
+                subprocess.run(["osascript", "-e",
+                                f'display notification "{message[:180]}" with title "{title}"'],
+                               capture_output=True, timeout=5)
+            elif shutil.which("notify-send"):
+                subprocess.run(["notify-send", title, message[:250]], capture_output=True, timeout=5)
+        except Exception as exc:
+            logger.debug("desktop popup failed: %s", exc)
+
+    def send(self, findings: Sequence[Finding]) -> None:
+        first = findings[0]
+        title = f"🎁 Claude referral ({len(findings)} fresh)"
+        message = f"{first.url}\nvia {first.source}"
+        threading.Thread(target=self._popup, args=(title, message), daemon=True).start()
+        if self.sound:
+            self._beep()

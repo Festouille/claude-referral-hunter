@@ -10,9 +10,11 @@ X · Telegram relay · Reddit · Threads · HN · GitHub · Mastodon · Lemmy ·
 ```
 
 - **Real-time where it matters.** Optional credentialed sources (X search, a Telegram relay, Reddit OAuth, Threads API) catch links within seconds. Anonymous sources work with zero setup.
-- **No duplicates.** Links are deduplicated by referral *code*, so `…/AbC?s=android` and `…/AbC` count once. A link first seen too late (stale) can still be sent when it shows up fresh elsewhere.
-- **Robust loop.** Sources run in parallel. A source stuck on the network never freezes the others. Failing sources back off and retry on their own.
-- **Plug into anything.** Every channel is turned on by setting its environment variables. A signed webhook covers frameworks that aren't built in.
+- **Know before you click.** `CRH_VALIDATE=1` checks every link against Anthropic's referral status endpoint and edits the Telegram message in place (⏳ → ✅/❌). `CRH_AUTO_OPEN=1` opens claimable links in your browser the instant they appear — passes die in seconds.
+- **No dead links, no duplicates.** Links are deduplicated by referral *code*, and posts whose text already says "claimed/expired/gone" are filtered out (`CRH_FILTER_CLAIMED=1`, on by default).
+- **Robust loop.** Sources run in parallel. A source stuck on the network never freezes the others. Failing sources back off and retry on their own. `CRH_HEARTBEAT_HOURS=12` sends a "still running" message so a silent crash never costs you a night of hunting.
+- **Plug into anything.** Every channel is turned on by setting its environment variables. A signed webhook covers frameworks that aren't built in. `CRH_DESKTOP=1` adds a native popup + alarm sound — no bot needed.
+- **Runs anywhere.** Locally, in Docker, on your phone (Termux) — or for free in the cloud with the included GitHub Actions workflow, so your PC can stay off.
 
 > **Use responsibly.** This tool only reads public posts and the chats you already follow. The X source logs in with an account's cookies, which is against X's Terms of Service and can get that account suspended — use a spare account, or leave it off. Respect each platform's rate limits and terms.
 
@@ -121,9 +123,32 @@ This is the easiest way to connect bots in Node.js, Go, PHP, n8n, Make, Zapier, 
 | `x` | spare X account cookies | ~30 s | Most links are shared on X. Against X's ToS, see below. |
 | `reddit` | Reddit "script" app | ~20 s | Site-wide search plus new posts and comments. Replaces `reddit_rss` when set. |
 | `threads` | Threads API token | ~60 s | Needs Meta **App Review** for `threads_keyword_search`; before that it only returns your own posts. |
+| `reddit_fast` | none | ~15 s | old.reddit.com feeds: new posts **and comments** in the Claude subs plus a site-wide search. The fastest zero-setup source. |
+| `directories` | none | ~2 min | Guest-pass directory (claudecoworkcourse.com, retired entries skipped) plus NodeLoc and Linux.do forums. |
 | `hackernews`, `github`, `mastodon`, `lemmy`, `telegram_public`, `lobsters`, `fourchan`, `reddit_rss` | none | 30 s–5 min | Free, low hit-rate. `reddit_rss` gets HTTP 429 quickly. |
 
 Choose the anonymous sources with `CRH_SOURCES=hackernews,github,...`. Override any interval with `CRH_INTERVAL_<NAME>=seconds`.
+
+## Smart delivery
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CRH_VALIDATE` | `0` | Check each link against Anthropic's status endpoint. Telegram messages are edited in place (⏳ → ✅/❌). Install `.[validate]` for the Cloudflare-proof checker. |
+| `CRH_AUTO_OPEN` | `0` | Open fresh links in your default browser instantly. With `CRH_VALIDATE=1`, only claimable links open. `CRH_AUTO_OPEN_MAX` caps tabs per batch (3). |
+| `CRH_DESKTOP` | `0` | Native popup + alarm sound (Windows/macOS/Linux, no dependencies). `CRH_DESKTOP_SOUND=0` mutes it. |
+| `CRH_FILTER_CLAIMED` | `1` | Skip posts whose text already says the pass is claimed/expired. |
+| `CRH_HEARTBEAT_HOURS` | `0` | "Still running" message every N hours via Telegram/Discord. |
+| `CRH_PROXY` / `CRH_PROXIES_FILE` | — | Proxy pool for the validator (rotation against rate limits). |
+
+## Cloud mode (GitHub Actions, free)
+
+[`.github/workflows/hunt.yml`](.github/workflows/hunt.yml) runs one scan every 15 minutes on GitHub's runners — your PC can be off.
+
+1. Push this repo to your own GitHub account (public repo = free minutes).
+2. Settings → Secrets → Actions: add `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_IDS` (or `DISCORD_WEBHOOK_URL`, …).
+3. Actions → *Claude referral hunter* → enable, then *Run workflow* with **test_notify** to verify delivery.
+
+The dedup state is committed back to the repo after each run, so nothing is sent twice. GitHub's scheduler can be delayed under load — for a tighter cadence, point an external timer (e.g. cron-job.org) at the workflow's `workflow_dispatch` endpoint.
 
 ### Telegram relay
 1. Get `api_id` / `api_hash` at <https://my.telegram.org> → *API development tools*, and set `TELEGRAM_API_ID` / `TELEGRAM_API_HASH`.

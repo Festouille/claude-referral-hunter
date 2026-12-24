@@ -24,6 +24,8 @@ dependencies = [
 
 [project.optional-dependencies]
 telegram = ["telethon>=1.36"]
+# Chrome TLS impersonation so the link validator passes Cloudflare
+validate = ["curl_cffi>=0.7"]
 # X needs a patched twikit (upstream 2.3.3 broke on X's 2026-03 web changes):
 #   pip install -r requirements-x.txt
 x = ["twikit>=2.3"]

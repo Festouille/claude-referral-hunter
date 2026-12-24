@@ -1,0 +1,107 @@
+"""Tests for the merged-in features: validation, claimed filter, desktop/browser alerts."""
+
+import time
+from unittest import mock
+
+from claude_referral_hunter.hunter import Hunter
+from claude_referral_hunter.models import Finding
+from claude_referral_hunter.notifiers.channels import BrowserOpener, DesktopNotifier
+from claude_referral_hunter.sources.base import Source
+from claude_referral_hunter.store import SeenStore
+from claude_referral_hunter import validator
+
+
+def _finding(context="", code="AbC123"):
+    return Finding(f"https://claude.ai/referral/{code}", "test", context, posted_ts=time.time())
+
+
+# ── claimed-context filter ─────────────────────────────────────────────
+
+def test_looks_claimed():
+    assert _finding("sorry, already claimed!").looks_claimed()
+    assert _finding("This one is expired now").looks_claimed()
+    assert _finding("all passes are gone").looks_claimed()
+    assert not _finding("claim now before it expires!").looks_claimed()
+    assert not _finding("fresh guest pass, enjoy").looks_claimed()
+    assert not _finding("").looks_claimed()
+
+
+def test_hunter_skips_claimed_context():
+    src = Source("t", lambda: [_finding("already claimed", "Dead1"), _finding("fresh pass", "Live1")], 1)
+    sent = []
+    hunter = Hunter([src], store=SeenStore(None), filter_claimed=True,
+                    on_findings=lambda fs: sent.extend(fs))
+    fresh = hunter.scan()
+    assert [f.code for f in fresh] == ["Live1"]
+    # the dead one is recorded, so it never comes back either
+    assert hunter.scan() == []
+
+
+def test_hunter_filter_claimed_off():
+    src = Source("t", lambda: [_finding("already claimed", "Dead2")], 1)
+    hunter = Hunter([src], store=SeenStore(None), filter_claimed=False)
+    assert len(hunter.scan()) == 1
+
+
+# ── validator ──────────────────────────────────────────────────────────
+
+class _Resp:
+    def __init__(self, status=200, data=None):
+        self.status_code = status
+        self._data = data or {}
+
+    def json(self):
+        return self._data
+
+
+def test_validator_parses_common_shapes():
+    with mock.patch.object(validator, "cffi_requests") as cffi:
+        cffi.get.return_value = _Resp(200, {"is_valid": True})
+        assert validator.check("X") is True
+        cffi.get.return_value = _Resp(200, {"status": "claimed"})
+        assert validator.check("X") is False
+        cffi.get.return_value = _Resp(200, {"something": "else"})
+        assert validator.check("X") is None
+        cffi.get.return_value = _Resp(404)
+        assert validator.check("X") is False
+
+
+def test_validator_survives_network_errors():
+    with mock.patch.object(validator, "cffi_requests") as cffi:
+        cffi.get.side_effect = RuntimeError("boom")
+        assert validator.check("X") is None
+
+
+def test_load_proxies(tmp_path):
+    f = tmp_path / "p.txt"
+    f.write_text("# comment\n1.2.3.4:8080\nhttp://5.6.7.8:3128\n\n")
+    proxies = validator.load_proxies("http://9.9.9.9:1", str(f))
+    assert proxies == ["http://9.9.9.9:1", "http://1.2.3.4:8080", "http://5.6.7.8:3128"]
+
+
+# ── browser opener ─────────────────────────────────────────────────────
+
+def test_browser_opens_only_valid_when_validating():
+    with mock.patch("webbrowser.open") as op, mock.patch("time.sleep"), \
+         mock.patch("claude_referral_hunter.validator.check", side_effect=[True, False, None]):
+        BrowserOpener(validate=True).send([_finding(code="A"), _finding(code="B"), _finding(code="C")])
+    assert op.call_count == 2  # valid + unknown open; claimed does not
+
+
+def test_browser_respects_batch_cap():
+    with mock.patch("webbrowser.open") as op, mock.patch("time.sleep"):
+        BrowserOpener(validate=False, max_per_batch=2).send([_finding(code=c) for c in "ABCDE"])
+    assert op.call_count == 2
+
+
+# ── desktop notifier ───────────────────────────────────────────────────
+
+def test_desktop_notifier_never_raises():
+    n = DesktopNotifier(sound=True)
+    winsound = mock.MagicMock()
+    winsound.Beep.side_effect = RuntimeError("x")
+    with mock.patch.object(DesktopNotifier, "_windows_toast", side_effect=RuntimeError("x")), \
+         mock.patch("subprocess.run", side_effect=RuntimeError("x")), \
+         mock.patch("shutil.which", return_value=None), \
+         mock.patch.dict("sys.modules", {"winsound": winsound}):  # keep tests silent
+        n.send([_finding()])  # popup thread + beep failures are swallowed
