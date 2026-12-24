@@ -147,7 +147,7 @@ Choose the anonymous sources with `CRH_SOURCES=hackernews,github,...`. Override 
 
 1. Push this repo to your own GitHub account (public repo = free minutes).
 2. Settings → Secrets → Actions: add `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_IDS` (or `DISCORD_WEBHOOK_URL`, …). Optional: `X_COOKIES_JSON` so the cloud scan can search X, and the per-channel Discord webhooks.
-3. Actions → *Claude referral hunter* → enable. The `schedule` trigger then starts runs on its own.
+3. Actions → *Claude referral hunter* → enable, then *Run workflow* once. Each scan queues the next one 5 minutes later, so the cloud hunt keeps going even if GitHub's scheduler is late.
 
 The dedup state is committed back to the repo after each run, so nothing is sent twice. GitHub's scheduler can be delayed under load — for a tighter cadence, point an external timer (e.g. cron-job.org) at the workflow's `workflow_dispatch` endpoint.
 

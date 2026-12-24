@@ -7,9 +7,10 @@
 #      optional per-channel Discord webhooks and X_COOKIES_JSON).
 #   3. Actions → Claude referral hunter → Enable workflow.
 #
-# GitHub's scheduler can delay or skip runs under load. The shortest official
-# interval is 5 minutes. The dedup state is committed back to the repo after
-# each run, so nothing is sent twice.
+# GitHub's scheduler can delay, skip, or never start on a new repository.
+# Each hunt therefore queues the next run 5 minutes later. The schedule
+# trigger is kept as a backup if that chain ever stops. The dedup state is
+# committed back to the repo after each run, so nothing is sent twice.
 
 name: Claude referral hunter
 
@@ -26,6 +27,7 @@ on:
 
 permissions:
   contents: write # commit the dedup state back
+  actions: write # queue the next hunt
 
 concurrency:
   group: referral-hunter
@@ -110,3 +112,20 @@ jobs:
             git pull --rebase --autostash origin main
             git push
           fi
+
+  keep-running:
+    needs: hunt
+    if: ${{ always() && inputs.test_notify != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Queue the next scan in 5 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 240
+          pending=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow hunt.yml --limit 20 --json status --jq '[.[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting")] | length')
+          if [ "$pending" -gt 1 ]; then
+            echo "another hunt is already queued or running"
+            exit 0
+          fi
+          gh workflow run hunt.yml --repo "$GITHUB_REPOSITORY" --ref main -f test_notify=false
