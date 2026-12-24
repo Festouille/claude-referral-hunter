@@ -90,6 +90,7 @@ jobs:
           CRH_TARGETS: claude,nitro,canva,perplexity,chatgpt,grok,gemini,deal
           CRH_SOURCES: hackernews,github,mastodon,lemmy,telegram_public,lobsters,fourchan,reddit_fast,directories,deals
           CRH_FRESH_SEC: "1800" # covers GitHub schedule delays between runs
+          CRH_FRESH_SEC_CLAUDE: "120" # Claude passes older than 2 min are not shared
           CRH_FRESH_SEC_DEAL: "3600"
           CRH_TRANSLATE_LANG: fr
           CRH_CONSOLE: "0"

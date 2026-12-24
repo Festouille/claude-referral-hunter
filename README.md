@@ -216,6 +216,7 @@ Any object with a `name` attribute and a `send(findings)` method works as a noti
 |---|---|---|
 | `CRH_STATE_DIR` | `state` | Dedup store, Telegram session, X cookies |
 | `CRH_FRESH_SEC` | `600` | Only send links posted within this many seconds |
+| `CRH_FRESH_SEC_CLAUDE` | `120` | Claude passes: share only if the post is this many seconds old or less |
 | `CRH_ALLOW_UNDATED` | `0` | Also send links whose post time is unknown |
 | `CRH_SOURCES` | all anonymous | Comma list of anonymous sources |
 | `CRH_INTERVAL_<NAME>` | per source | Poll interval in seconds |

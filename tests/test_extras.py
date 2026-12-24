@@ -260,6 +260,17 @@ def test_deal_freshness_override():
     assert [f.target for f in fresh] == ["deal"]
 
 
+def test_claude_only_shares_posts_two_minutes_old_or_less():
+    now = time.time()
+    recent = Finding("https://claude.ai/referral/Fresh2m", "x", posted_ts=now - 90)
+    late = Finding("https://claude.ai/referral/Late3m", "x", posted_ts=now - 180)
+    undated = Finding("https://claude.ai/referral/NoDate", "directory")
+    src = Source("t", lambda: [recent, late, undated], 1)
+    hunter = Hunter([src], store=SeenStore(None), fresh_max_age=600,
+                    fresh_overrides={"claude": 120})
+    assert [f.code for f in hunter.scan()] == ["Fresh2m"]
+
+
 def test_desktop_notifier_never_raises():
     n = DesktopNotifier(sound=True)
     winsound = mock.MagicMock()

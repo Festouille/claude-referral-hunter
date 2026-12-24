@@ -196,8 +196,11 @@ def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] =
         validator.configure(env("CRH_PROXY"), env("CRH_PROXIES_FILE", s.path("proxies.txt")))
     from . import models
 
-    fresh_overrides = {}
+    # Claude guest passes die in seconds: share only if the post is ≤ 2 min old.
+    fresh_overrides = {"claude": env_float("CRH_FRESH_SEC_CLAUDE", 120)}
     for target in models.enabled_targets():
+        if target == "claude":
+            continue
         val = env_float(f"CRH_FRESH_SEC_{target.upper()}", 0)
         if val:
             fresh_overrides[target] = val

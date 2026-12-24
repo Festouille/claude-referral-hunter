@@ -270,7 +270,8 @@ def directories() -> list[Finding]:
     resp = http.get("https://claudecoworkcourse.com/claude-guest-passes")
     if resp:
         soup = BeautifulSoup(resp.text, "html.parser")
-        page_ts = parse_ts(resp.headers.get("date"))
+        # The page has no per-pass post time. HTTP Date is "now", which would
+        # make every listed Claude pass look fresh. Leave it undated.
         for el in soup.find_all(["s", "del", "strike"]):  # crossed-out = claimed
             el.decompose()
         for a in soup.find_all("a", href=True):
@@ -280,7 +281,7 @@ def directories() -> list[Finding]:
                 continue
             for link in extract_links(href):
                 out.append(Finding(link, "directory", label[:200] or "guest pass directory",
-                                   posted_ts=page_ts,
+                                   posted_ts=None,
                                    permalink="https://claudecoworkcourse.com/claude-guest-passes"))
 
     out.extend(_rss_feed("https://www.nodeloc.com/latest.rss", "nodeloc"))

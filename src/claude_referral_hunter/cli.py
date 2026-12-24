@@ -10,7 +10,7 @@ import sys
 import time
 
 from . import __version__
-from .config import Settings, build_hunter, build_notifiers, build_sources, env
+from .config import Settings, build_hunter, build_notifiers, build_sources, env, env_float
 from .models import Finding
 
 
@@ -73,7 +73,8 @@ def cmd_probe(args, s: Settings) -> int:
 def cmd_sources(args, s: Settings) -> int:
     print("sources:  ", ", ".join(f"{src.name}/{int(src.interval)}s" for src in build_sources(s)))
     print("notifiers:", ", ".join(n.name for n in build_notifiers(s)) or "(none)")
-    print(f"fresh window {int(s.fresh_sec)}s · state {os.path.abspath(s.state_dir)}")
+    claude_fresh = int(env_float("CRH_FRESH_SEC_CLAUDE", 120))
+    print(f"fresh window {int(s.fresh_sec)}s · claude {claude_fresh}s · state {os.path.abspath(s.state_dir)}")
     return 0
 
 
