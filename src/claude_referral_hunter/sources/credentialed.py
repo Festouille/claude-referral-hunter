@@ -121,6 +121,7 @@ X_SEARCH_QID_DEFAULT = "sWZ1gDRWJeyq091NSuyu8A"  # live x.com bundle, 2026-12-25
 _SEARCH_QID_RE = re.compile(r'queryId:"([^"]+)",operationName:"SearchTimeline"')
 _MAIN_JS_RE = re.compile(r'https://abs\.twimg\.com/responsive-web/client-web/main\.[^"\']+\.js')
 _discovered_qid = ""
+_X_FETCH_LOCK = threading.Lock()  # twikit's GraphQL endpoint is process-global
 X_SEARCH_FEATURES = {
     "articles_preview_enabled": True,
     "c9s_tweet_anatomy_moderator_badge_enabled": True,
@@ -408,30 +409,41 @@ class XSearch:
             return []
         if not self.budget.take(self.lane):
             return []
-        try:
-            return RUNNER.run(self._fetch())
-        except Exception as exc:
-            name = type(exc).__name__
-            if name == "TooManyRequests":
-                self.budget.observe(getattr(exc, "headers", None))
-                reset = getattr(exc, "rate_limit_reset", None)
-                self.backoff.hold((reset - time.time()) if reset else 300, "rate limited by X")
-            elif name == "NotFound":
-                self.client = None
-                if not self._qid_locked:
-                    fresh = discover_search_qid(force=True)
-                    if fresh and fresh != self.qid:
-                        logger.warning("X SearchTimeline query id rotated %s → %s", self.qid, fresh)
-                        self.qid = fresh
-                        return []  # next cycle retries with the new id
-                self.backoff.hold(1800, "SearchTimeline query id expired (404) — set X_SEARCH_QID (see README)")
-            elif name == "BadRequest":
-                self.backoff.hold(1800, f"400 from X (feature flags changed? set X_SEARCH_FEATURES) {exc}"[:200])
-            elif name in ("Unauthorized", "Forbidden", "AccountSuspended", "AccountLocked"):
-                self.client = None
-                self.backoff.hold(900, f"{name}: X cookies invalid or account restricted")
-            else:
-                self.backoff.hold(60, f"{name}: {exc}"[:200])
+        # x and x_more share one twikit GraphQL endpoint. Parallel fetches
+        # race that global and SearchTimeline returns 404.
+        with _X_FETCH_LOCK:
+            try:
+                return RUNNER.run(self._fetch())
+            except Exception as exc:
+                name = type(exc).__name__
+                if name == "NotFound":
+                    self.client = None
+                    time.sleep(0.4)
+                    try:
+                        return RUNNER.run(self._fetch())
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                        name = type(retry_exc).__name__
+                if name == "TooManyRequests":
+                    self.budget.observe(getattr(exc, "headers", None))
+                    reset = getattr(exc, "rate_limit_reset", None)
+                    self.backoff.hold((reset - time.time()) if reset else 300, "rate limited by X")
+                elif name == "NotFound":
+                    self.client = None
+                    if not self._qid_locked:
+                        fresh = discover_search_qid(force=True)
+                        if fresh and fresh != self.qid:
+                            logger.warning("X SearchTimeline query id rotated %s → %s", self.qid, fresh)
+                            self.qid = fresh
+                            return []  # next cycle retries with the new id
+                    self.backoff.hold(1800, "SearchTimeline query id expired (404) — set X_SEARCH_QID (see README)")
+                elif name == "BadRequest":
+                    self.backoff.hold(1800, f"400 from X (feature flags changed? set X_SEARCH_FEATURES) {exc}"[:200])
+                elif name in ("Unauthorized", "Forbidden", "AccountSuspended", "AccountLocked"):
+                    self.client = None
+                    self.backoff.hold(900, f"{name}: X cookies invalid or account restricted")
+                else:
+                    self.backoff.hold(60, f"{name}: {exc}"[:200])
         return []
 
 

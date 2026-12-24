@@ -70,7 +70,8 @@ def test_x_backoff_on_404_and_rate_limit():
 
     with mock.patch.object(cred.RUNNER, "run", side_effect=NotFound()), \
          mock.patch.object(x, "_fetch", mock.MagicMock()), \
-         mock.patch.object(cred, "discover_search_qid", return_value=x.qid):
+         mock.patch.object(cred, "discover_search_qid", return_value=x.qid), \
+         mock.patch.object(cred.time, "sleep"):
         assert x.fetch() == []
     assert x.backoff.until - time.time() > 1700
     assert x.fetch() == []  # held, no call
