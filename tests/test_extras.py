@@ -240,12 +240,36 @@ def test_discord_rewrites_x_to_fixupx_and_translates_cjk():
                  posted_ts=time.time(), target="deal", permalink="https://x.com/alice/status/1")
     zh = Finding("https://x.com/bob/status/2", "x", "价格错误 Google Fi 羊毛",
                  posted_ts=time.time(), target="deal", permalink="https://x.com/bob/status/2")
-    with mock.patch("requests.post", side_effect=lambda url, **kw: posts.append(kw["json"]["content"]) or R()):
+    with mock.patch("requests.post", side_effect=lambda url, **kw: posts.append(kw["json"]["content"]) or R()), \
+         mock.patch("requests.get", side_effect=Exception("offline")):
         DiscordNotifier("https://hook", translate_lang="fr").send([en])
         DiscordNotifier("https://hook", translate_lang="fr").send([zh])
     assert "https://fixupx.com/alice/status/1" in posts[0]
     assert "/fr" not in posts[0].split("fixupx.com/alice/status/1")[-1][:4]
     assert "https://fixupx.com/bob/status/2/fr" in posts[1]
+
+
+def test_discord_translates_cjk_deal_context_to_french():
+    from claude_referral_hunter.notifiers import channels as ch
+
+    posts = []
+
+    class R:
+        status_code = 204
+        text = "ok"
+
+    class Gt:
+        def json(self):
+            return [[["Nouveau service mail gratuit, 10 Go offerts"]]]
+
+    zh = Finding("https://linux.do/t/topic/123", "deals", "新出的邮箱服务，免费 10 GB 空间",
+                 posted_ts=time.time(), target="deal", permalink="https://linux.do/t/topic/123")
+    ch._translate_cache.clear()
+    with mock.patch("requests.post", side_effect=lambda url, **kw: posts.append(kw["json"]["content"]) or R()), \
+         mock.patch("requests.get", return_value=Gt()):
+        ch.DiscordNotifier("https://hook", translate_lang="fr").send([zh])
+    assert "Nouveau service mail gratuit" in posts[0]
+    assert "新出的邮箱服务" not in posts[0]
 
 
 def test_deal_freshness_override():

@@ -62,10 +62,12 @@ class TelegramBotNotifier:
     name = "telegram"
 
     def __init__(self, token: str, chat_ids: Sequence[str], tz_offset_hours: float = 0,
-                 api_base: str = "https://api.telegram.org", validate: bool = False) -> None:
+                 api_base: str = "https://api.telegram.org", validate: bool = False,
+                 translate_lang: str = "fr") -> None:
         self.base = f"{api_base.rstrip('/')}/bot{token}"
         self.chat_ids, self.tz = list(chat_ids), tz_offset_hours
         self.validate = validate
+        self.translate_lang = translate_lang
 
     def _api(self, method: str, payload: dict) -> Optional[dict]:
         resp = _post(f"{self.base}/{method}", json=payload)
@@ -88,7 +90,8 @@ class TelegramBotNotifier:
         head = (f"⚡ <b>{label} detected!</b>\n\n🔗 {f.url}\n"
                 f"📣 {f.source}{' · ' + f.author if f.author else ''} — <i>{age_txt}</i>\n")
         if f.context:
-            ctx = f.context if len(f.context) <= 200 else f.context[:197] + "..."
+            ctx = _translate_text(f.context, self.translate_lang)
+            ctx = ctx if len(ctx) <= 200 else ctx[:197] + "..."
             head += f"<i>{ctx}</i>\n"
         if f.permalink:
             head += f"↪ {f.permalink}\n"
@@ -122,6 +125,7 @@ class TelegramBotNotifier:
             for f in findings:
                 self._send_verified(f)
             return
+        findings = [_localized(f, self.translate_lang) for f in findings]
         text = render(findings, "telegram_html", tz_offset_hours=self.tz)
         for chat in self.chat_ids:
             for part in split_text(text, 4000):
@@ -210,6 +214,48 @@ _X_HOST_RE = re.compile(r"https?://(?:www\.)?(?:x\.com|twitter\.com)")
 # CJK (Chinese/Japanese) — these communities break glitch deals first, but the
 # tweets need translating: fixupx serves a translated embed with a lang suffix.
 _CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿]")
+_translate_cache: dict = {}
+
+
+def _translate_text(text: str, lang: str = "fr") -> str:
+    """Translate CJK text to ``lang`` via Google's free endpoint; original on failure."""
+    if not text or not lang or lang == "en" or not _CJK_RE.search(text):
+        return text
+    key = (lang, text)
+    if key in _translate_cache:
+        return _translate_cache[key]
+    out = ""
+    try:
+        resp = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": lang, "dt": "t", "q": text[:1200]},
+            timeout=6, headers={"User-Agent": "Mozilla/5.0"})
+        data = resp.json()
+        out = "".join(part[0] for part in (data or [[]])[0] if part and part[0])
+    except Exception:
+        out = ""
+    if not out:  # fallback: MyMemory (zh/ja → lang)
+        src = "ja" if re.search(r"[぀-ヿ]", text) else "zh"
+        try:
+            resp = requests.get("https://api.mymemory.translated.net/get",
+                                params={"q": text[:900], "langpair": f"{src}|{lang}"}, timeout=6)
+            out = ((resp.json() or {}).get("responseData") or {}).get("translatedText") or ""
+        except Exception:
+            out = ""
+    result = out.strip() or text
+    if len(_translate_cache) > 1000:
+        _translate_cache.clear()
+    _translate_cache[key] = result
+    return result
+
+
+def _localized(f: Finding, lang: str) -> Finding:
+    """Copy of ``f`` with CJK context translated; unchanged otherwise."""
+    if not lang or not _CJK_RE.search(f.context or ""):
+        return f
+    import dataclasses
+
+    return dataclasses.replace(f, context=_translate_text(f.context or "", lang))
 
 
 class DiscordNotifier:
@@ -238,12 +284,14 @@ class DiscordNotifier:
         for f in findings:
             url = _X_HOST_RE.sub("https://fixupx.com", f.url or "")
             permalink = _X_HOST_RE.sub("https://fixupx.com", f.permalink or "")
-            if _CJK_RE.search(f.context or ""):
+            context = f.context or ""
+            if _CJK_RE.search(context):
                 if "fixupx.com" in url:
                     url += f"/{self.translate_lang}"
                 if "fixupx.com" in permalink:
                     permalink += f"/{self.translate_lang}"
-            out.append(dataclasses.replace(f, url=url, permalink=permalink))
+                context = _translate_text(context, self.translate_lang)
+            out.append(dataclasses.replace(f, url=url, permalink=permalink, context=context))
         return out
 
     def send(self, findings: Sequence[Finding]) -> None:

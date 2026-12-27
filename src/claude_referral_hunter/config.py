@@ -176,7 +176,7 @@ def build_notifiers(s: Settings) -> list:
                                    volume=env_float("CRH_DESKTOP_VOLUME", 0.5)))
     if env("TELEGRAM_BOT_TOKEN") and env_list("TELEGRAM_CHAT_IDS"):
         out.append(TelegramBotNotifier(env("TELEGRAM_BOT_TOKEN"), env_list("TELEGRAM_CHAT_IDS"), tz,
-                                       validate=env_bool("CRH_VALIDATE", False)))
+                                       validate=env_bool("CRH_VALIDATE", False), translate_lang=lang))
     if env("WHATSAPP_CLOUD_TOKEN") and env("WHATSAPP_CLOUD_PHONE_NUMBER_ID") and env_list("WHATSAPP_CLOUD_TO"):
         out.append(WhatsAppCloudNotifier(
             env("WHATSAPP_CLOUD_TOKEN"), env("WHATSAPP_CLOUD_PHONE_NUMBER_ID"), env_list("WHATSAPP_CLOUD_TO"),
