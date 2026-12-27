@@ -69,6 +69,9 @@ def render(findings: Sequence[Finding], style: str = "plain", *, tz_offset_hours
         if f.context:
             ctx = f.context if len(f.context) <= 140 else f.context[:137] + "..."
             lines.append(f"  {ital[0]}{esc(ctx)}{ital[1]}")
+        resale = (getattr(f, "extra", None) or {}).get("resale")
+        if resale:
+            lines.append(f"  💰 {esc(resale)}")
         lines.append(f"  🔗 {f.url}")
         if f.permalink:
             lines.append(f"  ↪ {f.permalink}")

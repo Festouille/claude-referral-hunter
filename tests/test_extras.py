@@ -284,6 +284,43 @@ def test_deal_freshness_override():
     assert [f.target for f in fresh] == ["deal"]
 
 
+def test_resale_extract_buy_price_and_line():
+    from claude_referral_hunter import resale
+
+    assert resale.extract_buy_price("AirPods Pro erreur de prix 24,99 €") == 24.99
+    assert resale.extract_buy_price("Google Fi promo 10cts") == 0.10
+    assert resale.extract_buy_price("no price here") is None
+    assert resale.resale_line(24.99, 120.0) == \
+        "Acheté ~24.99 € · occasion ~120 € · marge ~95 € (est.)"
+    assert resale.resale_line(None, 300.0) == "Occasion ~300 € (est. Leboncoin/eBay)"
+    assert resale.resale_line(10.0, None) is None
+
+
+def test_resale_enrich_only_with_coherent_prices():
+    from claude_referral_hunter import resale
+    from claude_referral_hunter.notifiers.base import render
+
+    resale._cache.clear()
+    deal = Finding("https://linux.do/t/topic/9", "deals",
+                   "【漏洞价】AirPods Pro 24,99 €", posted_ts=time.time(), target="deal")
+    with mock.patch.object(resale, "estimate_resale", return_value=(24.99, 120.0)):
+        resale.enrich(deal)
+    assert deal.extra["resale"] == "Acheté ~24.99 € · occasion ~120 € · marge ~95 € (est.)"
+    assert "💰" in render([deal], "markdown") and "marge ~95 €" in render([deal], "markdown")
+    assert resale.clean_product("【漏洞价】AirPods Pro 24,99 € bon plan") == "AirPods Pro"
+
+    resale._cache.clear()
+    seen = []
+
+    def fake_fetch(query):
+        seen.append(query)
+        return [110.0, 125.0, 130.0, 999.0]
+
+    buy, res = resale.estimate_resale("AirPods Pro erreur de prix 24,99 €", fetch=fake_fetch)
+    assert buy == 24.99 and res == 125.0  # 999 trimmed as outlier, median of the rest
+    assert len(seen) == 2
+
+
 def test_claude_only_shares_posts_two_minutes_old_or_less():
     now = time.time()
     recent = Finding("https://claude.ai/referral/Fresh2m", "x", posted_ts=now - 90)

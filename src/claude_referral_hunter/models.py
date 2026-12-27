@@ -209,4 +209,5 @@ class Finding:
             "age_sec": None if self.posted_ts is None else round(self.age_sec() or 0),
             "author": self.author,
             "permalink": self.permalink,
+            "resale": (self.extra or {}).get("resale"),
         }

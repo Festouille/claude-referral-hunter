@@ -218,4 +218,5 @@ def build_hunter(s: Optional[Settings] = None, extra_notifiers: Optional[list] =
         filter_claimed=env_bool("CRH_FILTER_CLAIMED", True),
         heartbeat_hours=env_float("CRH_HEARTBEAT_HOURS", 0),
         fresh_overrides=fresh_overrides,
+        resale_enabled=env_bool("CRH_RESALE", True),
     )

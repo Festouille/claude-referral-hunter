@@ -40,6 +40,7 @@ class Hunter:
         heartbeat_hours: float = 0,
         fresh_overrides: Optional[dict] = None,
         on_findings: Optional[Callable[[list[Finding]], None]] = None,
+        resale_enabled: bool = True,
     ) -> None:
         if not sources:
             raise ValueError("Hunter needs at least one source")
@@ -55,6 +56,7 @@ class Hunter:
         self.heartbeat_hours = heartbeat_hours
         self.fresh_overrides = dict(fresh_overrides or {})
         self.on_findings = on_findings
+        self.resale_enabled = resale_enabled
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="crh-fetch")
         self._inflight: dict[str, Future] = {}
         self._last_fetch: dict[str, float] = {}
@@ -138,6 +140,14 @@ class Hunter:
         return fresh
 
     def _deliver(self, findings: list[Finding]) -> None:
+        if self.resale_enabled:
+            try:
+                from . import resale
+
+                for f in findings:
+                    resale.enrich(f)
+            except Exception as exc:  # a resale hint must never block alerts
+                logger.warning("resale estimate failed: %s", exc)
         logger.info("%d fresh link(s): %s", len(findings), ", ".join(f.code for f in findings))
         if self.on_findings:
             try:

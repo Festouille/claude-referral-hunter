@@ -95,6 +95,9 @@ class TelegramBotNotifier:
             head += f"<i>{ctx}</i>\n"
         if f.permalink:
             head += f"↪ {f.permalink}\n"
+        resale = (getattr(f, "extra", None) or {}).get("resale")
+        if resale:
+            head += f"💰 {resale}\n"
         verifiable = (getattr(f, "target", "") or "claude") == "claude"
         for chat in self.chat_ids:
             if not verifiable:  # deals, nitro… nothing to check: send as-is
